@@ -41,17 +41,37 @@ PAIR_MIN_SCORE = float(os.environ.get("PAIR_MIN_SCORE", "0.35"))
 MAX_UPLOAD_MB = float(os.environ.get("MAX_UPLOAD_MB", "50"))
 KEEP_WORK_DIR = _bool("KEEP_WORK_DIR", False)
 
-# ---------- VLM (Qwen3-VL-2B, VPS terpisah) ----------
-VLM_ENDPOINT_URL = os.environ.get("VLM_ENDPOINT_URL") or None  # kosong = deskripsi gambar dilewati
-VLM_API_STYLE = os.environ.get("VLM_API_STYLE", "openai")     # openai (vLLM/OpenAI-compatible) | custom
-VLM_API_KEY = os.environ.get("VLM_API_KEY", "")
-VLM_MODEL_ID = os.environ.get("VLM_MODEL_ID", "Qwen/Qwen3-VL-2B-Instruct")
-VLM_TIMEOUT_SEC = float(os.environ.get("VLM_TIMEOUT_SEC", "180"))
+def _base_url(v: str | None) -> str | None:
+    """URL dasar endpoint: 'https://host/v1/chat/completions' / 'https://host/v1' / 'https://host/' -> 'https://host'."""
+    v = (v or "").strip()
+    for suffix in ("/v1/chat/completions", "/chat/completions", "/v1"):
+        if v.rstrip("/").endswith(suffix):
+            v = v.rstrip("/")[: -len(suffix)]
+    return v.rstrip("/") or None
+
+
+# ---------- VLM deskripsi gambar TOR (Qwen3-VL-2B, server terpisah) — tor_extractor.FigureVLMEndpoint ----------
+VLM_ENDPOINT_URL = _base_url(os.environ.get("VLM_ENDPOINT_URL"))   # URL dasar, mis. https://host-vlm ; kosong = deskripsi gambar dilewati
+VLM_DOCS_URL = _base_url(os.environ.get("VLM_DOCS_URL"))           # host Swagger (/openapi.json) bila beda dengan VLM_ENDPOINT_URL
+VLM_MODE = os.environ.get("VLM_MODE", "auto")                      # auto (baca openapi.json) | openai (vLLM/SGLang) | custom (multipart)
+VLM_MODEL = os.environ.get("VLM_MODEL") or None                    # kosong = id model dibaca dari {url}/v1/models
+VLM_API_KEY = os.environ.get("VLM_API_KEY") or None
+VLM_TIMEOUT_SEC = int(float(os.environ.get("VLM_TIMEOUT_SEC", "180")))
 VLM_MAX_NEW_TOKENS = int(os.environ.get("VLM_MAX_NEW_TOKENS", "400"))
 VLM_MIN_AREA = float(os.environ.get("VLM_MIN_AREA", "2500"))
 
-# ---------- SFT (Qwen3-4B-Instruct-2507 + LoRA, VPS terpisah) ----------
-# Dibaca langsung oleh checklist_tor.py: SFT_ENDPOINT_URL, SFT_API_KEY, SFT_MODEL_VERSION, SFT_TIMEOUT_SEC
+# ---------- Penilai TOR I.M–I.R (qwen3-4b-aitf-tim-a, server terpisah) — tor_rab_checklist.TorJudgeEndpoint ----------
+JUDGE_ENDPOINT_URL = _base_url(os.environ.get("JUDGE_ENDPOINT_URL"))   # kosong = butir model berstatus "Perlu Dicek"
+JUDGE_DOCS_URL = _base_url(os.environ.get("JUDGE_DOCS_URL"))
+JUDGE_MODE = os.environ.get("JUDGE_MODE", "auto")                       # auto | openai | custom
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL") or None                     # kosong = dibaca dari {url}/v1/models
+JUDGE_API_KEY = os.environ.get("JUDGE_API_KEY") or None
+JUDGE_MAX_NEW_TOKENS = int(os.environ.get("JUDGE_MAX_NEW_TOKENS", "1024"))
+JUDGE_WORKERS = int(os.environ.get("JUDGE_WORKERS", "6"))               # 6 unit per TOR dikirim paralel
+JUDGE_TIMEOUT_SEC = int(float(os.environ.get("JUDGE_TIMEOUT_SEC", "300")))
+# System prompt penilai: sysprompts_kelompok.json di repo HF model (harus sama dengan saat training). Kosong = prompt bawaan modul.
+SYSPROMPT_HF_REPO = os.environ.get("SYSPROMPT_HF_REPO", "dwiiittt/qwen3-4b-aitf-tim-a").strip() or None
+ENDPOINT_PING_SEC = float(os.environ.get("ENDPOINT_PING_SEC", "15"))    # batas waktu cek hidup endpoint di awal run
 
 # ---------- API ----------
 PIPELINE_WORKERS = int(os.environ.get("PIPELINE_WORKERS", "1"))   # >1 tidak disarankan: CFG ekstraktor bersifat global

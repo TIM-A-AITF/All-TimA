@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
-"""Orkestrator TOR + RAB:
-upload -> klasifikasi -> ekstraksi (+VLM) -> checklist -> pemasangan TOR-RAB -> laporan -> ZIP.
+"""Orkestrator TOR + RAB — alur notebook `tor_rab_checklist_integrated_v23_6_using_endpoint` (bagian 27):
+
+    upload -> klasifikasi (classify_pdf)
+           -> ekstraksi TOR (tor_extractor) + deskripsi gambar lewat endpoint VLM (FigureVLMEndpoint)
+           -> ekstraksi RAB (ExtractorRAB) + checklist RAB (engine RAB)
+           -> pemasangan TOR-RAB
+           -> checklist TOR: aturan + model penilai lewat endpoint (TorJudgeEndpoint); I.Q dibandingkan dengan total RAB
+           -> JSON LLM TOR (llm_sections) -> write_bundle -> ZIP
+
+Logika ekstraksi, penilaian, dan keluaran = notebook (lihat Checklist-Rule-TOR-RAB/tor_rab_checklist.py). Yang ditambahkan hanya
+pembungkus layanan: beberapa berkas per run (beberapa TOR dipasangkan dengan RAB-nya lewat kode RO, lalu kemiripan kata
+kegiatan/RO), status run untuk API, dan cek endpoint di awal run (endpoint mati tidak membuat setiap gambar/unit menunggu timeout).
 
 Struktur satu run (di TOR_RAB_WORKSPACE/runs/<run_id>/):
-    upload/                 PDF asli
-    hasil/pasangan_XX/      TOR/ (JSON detail, aset, html, llm2, checklist_rule_based) + RAB/*.json
-    hasil/tanpa_pasangan/
-    laporan/                checklist_tor.*, checklist_rab.*, llm_tor.json, hasil_gabungan.json, ringkasan.html
+    upload/                       PDF asli
+    hasil/<kelompok>/             satu folder per TOR (kelompok_XX) + tanpa_tor/ untuk RAB yang tidak punya TOR:
+        ekstraksi_tor/            JSON detail TOR (+ aset, html, llm/, llm2/, checklist_rule_based/)
+        ekstraksi_rab/            JSON ringkas per RAB
+        checklist_tor.json/.md · checklist_rab.json/.md · checklist_rab_engine.json · llm_tor.json · hasil_gabungan.json · ringkasan.html
+    laporan/                      satu kelompok: salinan keluaran kelompok itu (sama dengan notebook);
+                                  beberapa kelompok: ringkasan.html (semua kelompok) + kelompok.json
     manifest.json, status.json, hasil_<run_id>.zip
 
 CLI:
@@ -31,24 +44,22 @@ from . import config
 
 config.setup()
 
-import pdfplumber                     # noqa: E402
+import requests                       # noqa: E402
 
 import ExtractorRAB as rab            # noqa: E402
 import tor_extractor as tor           # noqa: E402
 import checklist_rab as crab          # noqa: E402
-import checklist_tor as ctor          # noqa: E402
+import tor_rab_checklist as trc       # noqa: E402
 
 from . import report                  # noqa: E402
-from .vlm_client import RemoteFigureVLM  # noqa: E402
 
 log = logging.getLogger("pipeline")
 
-TOR_RE = re.compile(r"\b(TOR|KAK|KERANGKA\s+ACUAN\s+KERJA|TERM\s+OF\s+REFERENCE)\b", re.I)
-RAB_RE = re.compile(r"\bRAB\b|RINCIAN\s+ANGGARAN\s+(BIAYA|BELANJA)", re.I)
 STOP = {"dan", "yang", "untuk", "dengan", "pada", "dari", "dalam", "kegiatan", "output", "rincian", "program", "tahun"}
 ALLOWED_EXT = {".pdf"}
 
 _RUN_LOCK = threading.Lock()          # CFG ekstraktor & cache checklist bersifat global: satu run pada satu waktu
+_SYS_PROMPTS: Optional[tuple[dict, str]] = None
 
 
 # ---------- util ----------
@@ -73,29 +84,6 @@ def _write_status(run_dir: Path, **kw) -> None:
     os.replace(tmp, run_dir / "status.json")
 
 
-# ---------- 1. Klasifikasi ----------
-def first_page_text(pdf: Path, max_chars: int = 600) -> str:
-    try:
-        with pdfplumber.open(pdf) as p:
-            return (p.pages[0].extract_text() or "")[:max_chars]
-    except Exception:
-        return ""
-
-
-def classify(pdf: Path) -> tuple[Optional[str], str]:
-    """Judul halaman 1 diutamakan, lalu nama file. Judul yang memuat TOR dan RAB sekaligus = tidak pasti."""
-    for sumber, teks in (("judul halaman 1", first_page_text(pdf)), ("nama file", pdf.stem.replace("_", " "))):
-        has_tor, has_rab = bool(TOR_RE.search(teks)), bool(RAB_RE.search(teks))
-        if has_tor and has_rab:
-            if sumber == "judul halaman 1":
-                continue                    # coba nama file sebagai pemutus
-            return None, f"{sumber} memuat TOR dan RAB sekaligus"
-        if has_tor or has_rab:
-            return ("TOR" if has_tor else "RAB"), sumber
-    return None, "tidak dikenali"
-
-
-# ---------- 2. Kunci pemasangan ----------
 def tokens(s: str) -> set[str]:
     return set(re.findall(r"[a-z]{3,}", (s or "").lower())) - STOP
 
@@ -104,105 +92,189 @@ def jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
-# ---------- 3. Ekstraksi + checklist ----------
-def process_tor(pdf: Path, work: Path, vlm: Optional[RemoteFigureVLM]) -> dict:
+# ---------- 0. Endpoint model ----------
+def ping(url: Optional[str], api_key: Optional[str] = None) -> tuple[bool, str]:
+    """Cek cepat endpoint hidup (GET /v1/models, /openapi.json, /health). -> (hidup, keterangan)."""
+    if not url:
+        return False, "URL belum diisi"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    err = "tidak ada jawaban"
+    for path in ("/v1/models", "/openapi.json", "/health"):
+        try:
+            r = requests.get(url + path, headers=headers, timeout=config.ENDPOINT_PING_SEC)
+        except requests.RequestException as e:
+            err = type(e).__name__
+            continue
+        if r.ok:
+            return True, f"hidup ({path})"
+        if r.status_code in (401, 403):
+            return False, f"ditolak HTTP {r.status_code} — periksa API key"
+        err = f"HTTP {r.status_code}"
+    return False, f"tidak dapat dihubungi ({err})"
+
+
+class _VLMGuard:
+    """Pembungkus VLM endpoint: setelah `limit` kegagalan berturut-turut endpoint dianggap mati dan gambar berikutnya langsung
+    dilewati (tidak menunggu retry + timeout per gambar). Antarmuka sama: .describe(img), .model_id."""
+
+    def __init__(self, inner, limit: int = 2):
+        self.inner, self.limit, self.fails, self.down = inner, limit, 0, None
+        self.model_id = getattr(inner, "model_id", None)
+
+    def describe(self, img, max_new_tokens=None):
+        if self.down:
+            raise RuntimeError(self.down)
+        try:
+            out = self.inner.describe(img, max_new_tokens)
+        except Exception as e:
+            self.fails += 1
+            if self.fails >= self.limit:
+                self.down = f"endpoint VLM dianggap mati setelah {self.fails} kegagalan berturut-turut: {e}"[:300]
+            raise
+        self.fails = 0
+        return out
+
+
+class _NoJudge:
+    """Penilai pengganti bila endpoint tidak tersedia: jawaban kosong -> butir model berstatus "Perlu Dicek"."""
+    model_id = None
+
+    def generate(self, list_msgs):
+        return [""] * len(list_msgs)
+
+
+def system_prompts() -> tuple[dict, str]:
+    """System prompt penilai dari repo HF model (sekali per proses); gagal -> prompt bawaan modul (= data latih)."""
+    global _SYS_PROMPTS
+    if _SYS_PROMPTS is None:
+        sp = trc.system_prompts_from_hf(config.SYSPROMPT_HF_REPO) if config.SYSPROMPT_HF_REPO else {}
+        _SYS_PROMPTS = (sp, f"HF {config.SYSPROMPT_HF_REPO}" if sp else "bawaan modul (sama dengan data latih)")
+    return _SYS_PROMPTS
+
+
+def make_endpoints(use_vlm: Optional[bool]) -> tuple[Optional[_VLMGuard], object, dict]:
+    """-> (vlm atau None, judge (TorJudgeEndpoint atau _NoJudge), info untuk manifest)."""
+    info: dict = {}
+    vlm = None
+    if use_vlm is False:
+        info["vlm"] = {"status": "dimatikan", "alasan": "vlm=false pada permintaan"}
+    else:
+        ok, why = ping(config.VLM_ENDPOINT_URL, config.VLM_API_KEY)
+        info["vlm"] = {"status": "tidak tersedia", "url": config.VLM_ENDPOINT_URL, "alasan": why}
+        if ok:
+            try:
+                v = tor.FigureVLMEndpoint(config.VLM_ENDPOINT_URL, mode=config.VLM_MODE, docs_base=config.VLM_DOCS_URL,
+                                          model=config.VLM_MODEL, api_key=config.VLM_API_KEY,
+                                          max_new_tokens=config.VLM_MAX_NEW_TOKENS, timeout=config.VLM_TIMEOUT_SEC)
+                vlm = _VLMGuard(v)
+                info["vlm"] = {"status": "siap", "url": config.VLM_ENDPOINT_URL, "mode": v.mode, "model": v.model}
+            except Exception as e:
+                info["vlm"].update(status="gagal", alasan=repr(e)[:300])
+    judge: object = _NoJudge()
+    ok, why = ping(config.JUDGE_ENDPOINT_URL, config.JUDGE_API_KEY)
+    info["penilai"] = {"status": "tidak tersedia", "url": config.JUDGE_ENDPOINT_URL, "alasan": why}
+    if ok:
+        try:
+            j = trc.TorJudgeEndpoint(config.JUDGE_ENDPOINT_URL, mode=config.JUDGE_MODE, docs_base=config.JUDGE_DOCS_URL,
+                                     model=config.JUDGE_MODEL, api_key=config.JUDGE_API_KEY,
+                                     max_new_tokens=config.JUDGE_MAX_NEW_TOKENS, workers=config.JUDGE_WORKERS,
+                                     timeout=config.JUDGE_TIMEOUT_SEC)
+            judge = j
+            info["penilai"] = {"status": "siap", "url": config.JUDGE_ENDPOINT_URL, "mode": j.mode, "model": j.model}
+        except Exception as e:
+            info["penilai"].update(status="gagal", alasan=repr(e)[:300])
+    info["system_prompt"] = system_prompts()[1]
+    return vlm, judge, info
+
+
+# ---------- 1. Ekstraksi ----------
+def process_tor(pdf: Path, work: Path, vlm) -> dict:
+    """Notebook 27.3: JSON detail TOR + deskripsi gambar (bila VLM tersedia). Keluaran turunan ekstraktor ikut ditulis."""
     out = work / pdf.stem
     out.mkdir(parents=True, exist_ok=True)
     doc = tor.extract_pdf(pdf, str(out), write=True)
-
-    vlm_info = {"status": "dilewati", "alasan": "VLM_ENDPOINT_URL kosong"}
-    if vlm is not None and vlm.enabled:
-        n_fig = len(tor.figures_to_describe(doc, config.VLM_MIN_AREA))
-        if n_fig:
-            doc = tor.describe_figures(doc, str(pdf), vlm, min_area=config.VLM_MIN_AREA)
-            (out / f"{pdf.stem}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-            v = doc.get("vlm", {})
-            vlm_info = {"status": "ok" if not v.get("failed") else "sebagian_gagal",
-                        "gambar": n_fig, "dideskripsikan": v.get("figures_described", 0), "gagal": len(v.get("failed", []))}
-        else:
-            vlm_info = {"status": "dilewati", "alasan": "tidak ada gambar"}
-
+    n_fig = len(tor.figures_to_describe(doc, config.VLM_MIN_AREA))
+    vlm_info = {"status": "dilewati", "alasan": "tidak ada gambar" if not n_fig else "VLM tidak tersedia", "gambar": n_fig}
+    if vlm is not None and n_fig:
+        doc = tor.describe_figures(doc, str(pdf), vlm, min_area=config.VLM_MIN_AREA)
+        (out / f"{pdf.stem}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        v = doc.get("vlm", {})
+        vlm_info = {"status": "ok" if not v.get("failed") else "sebagian_gagal", "gambar": n_fig,
+                    "dideskripsikan": v.get("figures_described", 0), "gagal": len(v.get("failed", []))}
     info = tor.write_outputs(doc, out, pdf.stem)
-    fields = tor.checklist_fields(doc)
-    f = fields["fields"]
-    doc_name = f"{pdf.stem}.json"
-    item = {"kind": "TOR", "stem": pdf.stem, "doc_name": doc_name, "dir": out, "status": doc["status"],
+    ident = next(iter({r["kode"]: r for r in tor.sft_material(doc)}.values()), {}).get("identitas", {})
+    f = tor.checklist_fields(doc)["fields"]
+    return {"kind": "TOR", "stem": pdf.stem, "pdf": pdf.name, "doc": doc, "dir": out,
+            "ro": trc._ro_code(ident.get("rincian_output")) or trc.doc_ro_code(doc),
             "key": tokens(f"{f.get('I.F', {}).get('value', '')} {f.get('I.J', {}).get('value', '')}"),
-            "vlm": vlm_info, "rows": None,
-            "meta": {"pdf": pdf.name, "status_ekstraksi": doc["status"], "halaman": doc["source"]["pages"]},
-            "errors": {k: v for k, v in info.items() if k.endswith("_error")}}
-    try:
-        item["rows"] = ctor.evaluate_document(fields, doc_name)
-    except Exception as e:
-        item["errors"]["checklist_error"] = repr(e)[:300]
-        log.exception("checklist TOR gagal: %s", pdf.name)
-    return item
+            "vlm": vlm_info, "errors": {k: v for k, v in info.items() if k.endswith("_error")}}
 
 
-def process_rab(pdf: Path, work: Path, hasil: Path) -> list[dict]:
+def process_rab(pdf: Path, work: Path) -> list[dict]:
+    """Notebook 27.4 + 27.6: JSON ringkas per RAB (PDF gabungan dipecah) + checklist RAB."""
     out = work / pdf.stem
     out.mkdir(parents=True, exist_ok=True)
-    res = rab.parse_rab(pdf, detect_sig=True)
-    paths = rab.write_split(res, out, pdf.stem, full=False)
-    multi = bool(res.get("multi_rab"))
-    items = res["rab"] if multi else [res]
-    cands = []
-    for it in items:
-        m = it.get("metadata", {})
-        js = out / (f"{pdf.stem}_rab{it['no_rab']:02d}.json" if multi else f"{pdf.stem}.json")
-        c = {"kind": "RAB", "stem": pdf.stem, "doc_name": js.name, "json_files": [js], "rows": None, "errors": {},
-             "key": tokens(f"{m.get('kegiatan') or ''} {m.get('kro') or ''} {m.get('unit_eselon2_satker') or ''}"),
-             "meta": {"pdf": pdf.name, "no_rab": it.get("no_rab"), "tahun_anggaran": m.get("tahun_anggaran")}}
+    items = []
+    for name, cj in trc.extract_rab(pdf, rab):
+        js = out / f"{name}.json"
+        js.write_text(json.dumps(cj, ensure_ascii=False, indent=1), encoding="utf-8")
+        m = cj.get("metadata") or {}
+        it = {"kind": "RAB", "name": name, "pdf": pdf.name, "compact": cj, "json": js, "res": None, "errors": {},
+              "ro": trc._ro_code(m.get("ro_tabel")) or trc._ro_code(m.get("ro")),
+              "key": tokens(f"{m.get('kegiatan') or ''} {m.get('kro') or ''} {m.get('unit_eselon2_satker') or ''}"),
+              "alokasi_dana": m.get("alokasi_dana")}
         try:
-            c["rows"] = crab.evaluate_document(js)
+            it["res"] = trc.check_rab_doc(name, cj, crab)
         except Exception as e:
-            c["errors"]["checklist_error"] = repr(e)[:300]
-            log.exception("checklist RAB gagal: %s", js.name)
-        cands.append(c)
-    ring = out / f"{pdf.stem}_ringkasan.json"
-    if multi and ring in paths and ring.exists():
-        shutil.copy2(ring, hasil / f"ringkasan_rab_{pdf.stem}.json")
-    return cands
+            it["errors"]["checklist_error"] = repr(e)[:300]
+            log.exception("checklist RAB gagal: %s", name)
+        items.append(it)
+    return items
 
 
-# ---------- 4. Pemasangan ----------
-def pair(tors: list[dict], rabs: list[dict]):
-    if len(tors) == 1 and len(rabs) == 1:              # satu TOR dan satu RAB: pasangkan apa pun skornya
-        return [(tors[0], rabs[0], round(jaccard(tors[0]["key"], rabs[0]["key"]), 2))], [], []
-    if len(tors) == 1 and rabs:                        # satu TOR + beberapa RAB: semua RAB milik TOR itu
-        return [(tors[0], r, round(jaccard(tors[0]["key"], r["key"]), 2)) for r in rabs], [], []
-    scored = sorted(((jaccard(t["key"], r["key"]), i, j)
-                     for i, t in enumerate(tors) for j, r in enumerate(rabs)), reverse=True)
-    used_t, used_r, pairs = set(), set(), []
-    for s, i, j in scored:
-        if s < config.PAIR_MIN_SCORE:
-            break
-        if j in used_r:
+# ---------- 2. Pemasangan ----------
+def pair(tors: list[dict], rabs: list[dict]) -> tuple[list[list[tuple[dict, float]]], list[dict]]:
+    """-> (RAB per TOR [(rab, skor)], RAB tanpa TOR). Satu TOR: semua RAB miliknya (seperti notebook; RAB pembanding I.Q
+    dipilih pick_rab lewat kode RO). Beberapa TOR: kode RO sama dengan tepat satu TOR -> pasangan; selain itu kemiripan
+    kata kegiatan/RO tertinggi bila >= PAIR_MIN_SCORE."""
+    groups: list[list[tuple[dict, float]]] = [[] for _ in tors]
+    left: list[dict] = []
+    for r in rabs:
+        if len(tors) == 1:
+            groups[0].append((r, 1.0 if r["ro"] and r["ro"] == tors[0]["ro"] else round(jaccard(tors[0]["key"], r["key"]), 2)))
             continue
-        used_t.add(i); used_r.add(j)                    # satu TOR boleh punya beberapa RAB; satu RAB hanya satu TOR
-        pairs.append((tors[i], rabs[j], round(s, 2)))
-    return (pairs,
-            [t for i, t in enumerate(tors) if i not in used_t],
-            [r for j, r in enumerate(rabs) if j not in used_r])
+        same = [i for i, t in enumerate(tors) if r["ro"] and t["ro"] == r["ro"]]
+        if len(same) == 1:
+            groups[same[0]].append((r, 1.0))
+            continue
+        cand = same or list(range(len(tors)))
+        best = max(cand, key=lambda i: jaccard(tors[i]["key"], r["key"]), default=None)
+        s = jaccard(tors[best]["key"], r["key"]) if best is not None else 0.0
+        if best is not None and s >= config.PAIR_MIN_SCORE:
+            groups[best].append((r, round(s, 2)))
+        else:
+            left.append(r)
+    return groups, left
 
 
-def place(item: dict, dest: Path) -> None:
-    dest.mkdir(parents=True, exist_ok=True)
-    if item["kind"] == "TOR":
-        target = dest / "TOR"
-        if item["dir"].exists() and not target.exists():
-            shutil.move(str(item["dir"]), str(target))   # path di dalam JSON relatif, aman dipindah
-            item["dir"] = target
-        elif item["dir"].exists():
-            shutil.copytree(item["dir"], target, dirs_exist_ok=True)
-    else:
-        (dest / "RAB").mkdir(exist_ok=True)
-        for p in item["json_files"]:
-            if p.exists():
-                shutil.copy2(p, dest / "RAB" / p.name)
+# ---------- 3. Checklist TOR ----------
+def _mark_no_judge(tor_res: dict, why: str) -> None:
+    """Butir model yang "Perlu Dicek" karena endpoint penilai tidak tersedia: alasan diganti agar jelas penyebabnya."""
+    for r in tor_res.get("checklist", []):
+        if r["status"] == trc.STATUS_CHECK and r["penilai"].startswith("model"):
+            r["reasoning"] = f"Model penilai tidak tersedia ({why}); butir ini belum dinilai."
+            r["saran"] = "Jalankan ulang setelah endpoint penilai aktif, atau periksa secara manual."
 
 
-# ---------- 5. Run ----------
+def check_tor(t: dict, rs: list[dict], judge, sys_prompts: dict, judge_why: Optional[str]) -> Optional[dict]:
+    """Notebook 27.5: 25 butir (aturan + model); I.Q dibandingkan dengan total RAB kelompok ini."""
+    res = trc.infer_document(t["doc"], judge, sys_prompts, rab_json=[(r["name"], r["compact"]) for r in rs])
+    if isinstance(judge, _NoJudge):
+        _mark_no_judge(res, judge_why or "endpoint tidak tersedia")
+    return res
+
+
+# ---------- 4. Run ----------
 def create_run(root: Optional[Path] = None) -> Path:
     run_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
     run_dir = (root or config.RUNS_DIR) / run_id
@@ -226,72 +298,100 @@ def _process_run(run_dir: Path, use_vlm: Optional[bool]) -> dict:
     upload, work, hasil, laporan = run_dir / "upload", run_dir / "_work", run_dir / "hasil", run_dir / "laporan"
     for d in (work / "tor", work / "rab", hasil, laporan):
         d.mkdir(parents=True, exist_ok=True)
-    _write_status(run_dir, status="berjalan", tahap="klasifikasi")
 
-    vlm = RemoteFigureVLM() if (use_vlm is not False and config.VLM_ENDPOINT_URL) else None
+    _write_status(run_dir, status="berjalan", tahap="cek endpoint model")
+    vlm, judge, ep = make_endpoints(use_vlm)
+    sys_prompts = system_prompts()[0]
     manifest = {"run_id": run_id, "dibuat": datetime.datetime.now().isoformat(timespec="seconds"),
                 "versi": {"tor_extractor": tor.EXTRACTOR_VERSION, "rab_parser": rab.PARSER_VERSION,
-                          "checklist_tor": ctor.PIPELINE_VERSION, "checklist_rab": crab.PIPELINE_VERSION,
-                          "sft_model": ctor.model_version, "vlm": config.VLM_MODEL_ID if vlm else "tidak dikonfigurasi"},
-                "berkas": [], "pasangan": [], "tanpa_pasangan": {"TOR": [], "RAB": []}, "tidak_dikenali": []}
+                          "checklist_rab": crab.PIPELINE_VERSION, "penilai": getattr(judge, "model_id", None),
+                          "vlm": vlm.model_id if vlm else None},
+                "endpoint": ep, "berkas": [], "kelompok": [], "tidak_diproses": []}
+
+    # 1) klasifikasi + ekstraksi (TOR dengan deskripsi gambar; RAB dengan checklist RAB)
     tors, rabs = [], []
+    jp = run_dir / "jenis.json"                         # jenis yang dipilih pengguna (field "tor"/"rab" di API) mengalahkan tebakan
+    forced = json.loads(jp.read_text(encoding="utf-8")) if jp.exists() else {}
     files = sorted(p for p in upload.iterdir() if p.is_file())
     for k, f in enumerate(files, 1):
-        entry = {"berkas": f.name}
+        entry: dict = {"berkas": f.name}
         if f.suffix.lower() not in ALLOWED_EXT:
             entry.update(jenis=None, alasan="bukan PDF")
-            manifest["tidak_dikenali"].append(f.name); manifest["berkas"].append(entry)
+            manifest["tidak_diproses"].append(f.name); manifest["berkas"].append(entry)
             continue
-        kind, alasan = classify(f)
-        entry.update(jenis=kind, alasan=alasan)
-        _write_status(run_dir, tahap=f"ekstraksi {k}/{len(files)}: {f.name} ({kind or '?'})")
+        kind = forced.get(f.name) or trc.classify_pdf(f)
+        entry.update(jenis=kind, jenis_dari="pengguna" if f.name in forced else "otomatis")
+        _write_status(run_dir, tahap=f"ekstraksi {k}/{len(files)}: {f.name} ({kind})")
         try:
             if kind == "TOR":
                 t = process_tor(f, work / "tor", vlm)
                 tors.append(t)
-                entry.update(status=t["status"], vlm=t["vlm"], **t["errors"])
-            elif kind == "RAB":
-                cs = process_rab(f, work / "rab", hasil)
-                rabs += cs
-                entry.update(jumlah_rab=len(cs), json=[c["doc_name"] for c in cs],
-                             **{f"{c['doc_name']}_error": c["errors"]["checklist_error"] for c in cs if c["errors"]})
+                entry.update(status=t["doc"]["status"], halaman=t["doc"]["source"]["pages"], ro=t["ro"], vlm=t["vlm"], **t["errors"])
             else:
-                manifest["tidak_dikenali"].append(f.name)
+                cs = process_rab(f, work / "rab")
+                rabs += cs
+                entry["rab"] = [{"nama": c["name"], "ro": c["ro"], "alokasi_dana": c["alokasi_dana"], **c["errors"]} for c in cs]
         except Exception as e:                         # satu berkas gagal tidak menghentikan run
             entry["error"] = repr(e)[:300]
+            manifest["tidak_diproses"].append(f.name)
             log.exception("gagal memproses %s", f.name)
         manifest["berkas"].append(entry)
 
-    _write_status(run_dir, tahap="pemasangan")
-    pairs, sisa_t, sisa_r = pair(tors, rabs)
-    folders: dict[str, Path] = {}
-    for t, r, s in pairs:                               # satu folder per TOR; RAB-nya digabung di folder yang sama
-        if t["doc_name"] not in folders:
-            folders[t["doc_name"]] = hasil / f"pasangan_{len(folders) + 1:02d}"
-            place(t, folders[t["doc_name"]])
-        dest = folders[t["doc_name"]]
-        place(r, dest)
-        manifest["pasangan"].append({"folder": dest.name, "TOR": t["doc_name"], "RAB": r["doc_name"], "skor": s})
-    for t in sisa_t:
-        place(t, hasil / "tanpa_pasangan"); manifest["tanpa_pasangan"]["TOR"].append(t["doc_name"])
-    for r in sisa_r:
-        place(r, hasil / "tanpa_pasangan"); manifest["tanpa_pasangan"]["RAB"].append(r["doc_name"])
+    # 2) pemasangan: satu kelompok per TOR (+ RAB-nya); RAB tanpa TOR dikumpulkan di tanpa_tor/
+    _write_status(run_dir, tahap="pemasangan TOR-RAB")
+    groups, left = pair(tors, rabs)
+    plan = [(f"kelompok_{i + 1:02d}", t, groups[i]) for i, t in enumerate(tors)]
+    if left:
+        plan.append(("tanpa_tor", None, [(r, 0.0) for r in left]))
+
+    # 3) checklist TOR (butuh RAB untuk I.Q) + keluaran per kelompok
+    bundles = []
+    for k, (folder, t, rs_scored) in enumerate(plan, 1):
+        gdir = hasil / folder
+        gdir.mkdir(parents=True, exist_ok=True)
+        rs = [r for r, _s in rs_scored]
+        g = {"folder": folder, "TOR": t["pdf"] if t else None, "RAB": [{"nama": r["name"], "pdf": r["pdf"], "skor": s} for r, s in rs_scored]}
+        tor_res = llm_tor = None
+        if t is not None:
+            _write_status(run_dir, tahap=f"checklist TOR {k}/{len(plan)}: {t['pdf']}")
+            shutil.move(str(t["dir"]), str(gdir / "ekstraksi_tor"))      # path di dalam JSON detail relatif, aman dipindah
+            try:
+                tor_res = check_tor(t, rs, judge, sys_prompts, ep["penilai"].get("alasan"))
+                g.update(ringkasan_tor=tor_res["ringkasan"], banding_rab=tor_res.get("banding_rab"))
+            except Exception as e:
+                g["checklist_tor_error"] = repr(e)[:300]
+                log.exception("checklist TOR gagal: %s", t["pdf"])
+            llm_tor = tor.llm_sections(t["doc"])
+        if rs:
+            (gdir / "ekstraksi_rab").mkdir(exist_ok=True)
+            for r in rs:
+                shutil.copy2(r["json"], gdir / "ekstraksi_rab" / r["json"].name)
+        rab_res = [r["res"] for r in rs if r["res"] is not None]
+        g["ringkasan_rab"] = {r["nama"]: r["ringkasan"] for r in rab_res}
+        paths = trc.write_bundle(gdir, tor_res, rab_res, llm_tor, t["stem"] if t else "rab")
+        rel = lambda p: Path(p).resolve().relative_to(run_dir.resolve()).as_posix()
+        eks = gdir / "ekstraksi_tor"
+        g["lokasi"] = {                                  # path relatif terhadap folder run (API: /runs/<id>/berkas/<path>)
+            "tor": None if t is None else {
+                "pdf": f"upload/{t['pdf']}",
+                "json": rel(eks / f"{t['stem']}.json") if (eks / f"{t['stem']}.json").exists() else None,
+                "html": rel(eks / f"{t['stem']}.html") if (eks / f"{t['stem']}.html").exists() else None},
+            "rab": [{"nama": r["name"], "pdf": f"upload/{r['pdf']}", "json": rel(gdir / "ekstraksi_rab" / r["json"].name)} for r in rs],
+            "keluaran": {k: rel(v) for k, v in paths.items()},   # checklist_tor.json, checklist_rab.json, llm_tor.json, ringkasan.html, ...
+        }
+        bundles.append({"folder": folder, "dir": gdir, "tor_res": tor_res, "rab_res": rab_res})
+        manifest["kelompok"].append(g)
 
     _write_status(run_dir, tahap="laporan")
-    tor_res = [{"doc_name": t["doc_name"], "rows": t["rows"], "meta": t["meta"]} for t in tors if t["rows"] is not None]
-    rab_res = [{"doc_name": r["doc_name"], "rows": r["rows"], "meta": r["meta"]} for r in rabs if r["rows"] is not None]
-    report.write_tor_outputs(tor_res, laporan)
-    report.write_rab_outputs(rab_res, laporan)
-    report.write_combined(tor_res, rab_res, laporan, manifest)
-    report.write_html(tor_res, rab_res, laporan, manifest)
-
+    report.write_laporan(laporan, bundles)
     (run_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     if not config.KEEP_WORK_DIR:
         shutil.rmtree(work, ignore_errors=True)
     zip_path = report.build_run_zip(run_dir, run_dir / f"hasil_{run_id}.zip", extra={"run_id": run_id})
     _write_status(run_dir, status="selesai", tahap="selesai", zip=zip_path.name,
-                  ringkasan={"TOR": len(tors), "RAB": len(rabs), "pasangan": len(pairs),
-                             "tidak_dikenali": len(manifest["tidak_dikenali"])})
+                  ringkasan={"TOR": len(tors), "RAB": len(rabs), "kelompok": len(plan),
+                             "tidak_diproses": len(manifest["tidak_diproses"]),
+                             "vlm": ep["vlm"]["status"], "penilai": ep["penilai"]["status"]})
     return manifest
 
 

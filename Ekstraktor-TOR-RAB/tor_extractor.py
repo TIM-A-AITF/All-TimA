@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 r"""Ekstraktor TOR/KAK PDF → JSON detail + HTML + format LLM + checklist berbasis aturan (25 butir) + LLM2 + bahan SFT.
-Versi 2026-11-22.llm-bagian-v23.3. Skrip tunggal hasil `build_py.py` dari sumber notebook (tor_pdf_extractor.py + tor_vlm.py + tor_cli.py) — isinya sama
-dengan notebook tor_pdf_extractor_vscode.ipynb; ubah sumbernya lalu bangun ulang, jangan mengedit berkas ini langsung.
+Versi 2026-11-29.perbaikan-v23.8. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah dua bagian dari
+notebook tor_rab_checklist_integrated_v23_6_using_endpoint.ipynb: tambalan pengurai biaya ribuan-koma (bagian 19, `_COST_NUM`/`_cost_value`) dan
+bagian 23.3 `FigureVLMEndpoint` (VLM lewat endpoint). Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang kedua tambahan itu.
 
 Pasang paket (sekali):
-    pip install pdfplumber pypdfium2 pillow numpy opencv-python-headless pytesseract pandas tabulate lxml matplotlib
-    (opsional, deskripsi gambar dengan GPU: torch + "transformers>=4.57" accelerate; statistik token: transformers)
+    pip install pdfplumber pypdfium2 pillow numpy opencv-python-headless pytesseract pandas tabulate lxml matplotlib requests
+    (opsional, deskripsi gambar dengan GPU lokal: torch + "transformers>=4.57" accelerate; statistik token: transformers)
+    Deskripsi gambar lewat endpoint (tanpa GPU): --vlm-url https://<host-vlm> atau env VLM_ENDPOINT_URL.
 Tesseract + bahasa Indonesia (ind) untuk halaman scan; dicari otomatis di PATH / lokasi Windows umum, atau --tesseract <path>.
 
 Pemakaian:
@@ -35,6 +37,66 @@ Sebagai pustaka:
 #
 # Dependensi berlisensi permisif (boleh komersial): pdfplumber/pdfminer.six (MIT), pypdfium2 (Apache-2.0/BSD), Pillow, numpy, OpenCV (Apache-2.0),
 # pytesseract/Tesseract (Apache-2.0), pandas + tabulate + lxml. PyMuPDF tidak dipakai (AGPL). Riwayat perubahan: `CHANGELOG.md`.
+#
+# **v23.4 (2026-11-25) — perbaikan bug:**
+# - Jadwal "Bulan ke-": baris label bulan dicari di beberapa baris teratas (header tak terdeteksi / label bulan di badan tabel / baris kelompok
+#   terbaca header), header berulang dilewati, kolom di bawah judul gabungan (mis. "Aktivitas" = huruf + uraian) tidak lagi hilang, bar yang
+#   warnanya sama dengan latar sel kegiatan tidak lagi dibuang, progres "X 10%" diterima, judul kolom seragam `Bulan ke- (2026)` /
+#   `Minggu ke-` / `Triwulan ke-`; jadwal "mengambang" (kisi bulan bergaris + kolom kegiatan teks di kiri) disusun ulang (`gantt_rebuild`).
+# - Tanda tangan / nama / NIP: NIP tersamar ("[MASKED NIP]", "[MASKED DATA-NIP-03]") terbaca; slot tanda tangan bertutup (kotak bersilang,
+#   kotak abu-abu yang sebelumnya terbaca sebagai tabel) dikenali; nama di bawah widget tanda tangan digital terbaca; gambar/diagram/redaksi di
+#   badan dokumen tanpa NIP / label penanda tangan / tempat-tanggal tidak lagi dianggap tanda tangan (teks di sekitarnya tidak hilang).
+# - Identitas: halaman identitas (label terbanyak) didahulukan atas tabel sampul TOR 2027 ("Program | 059.GK | nama"); nilai berupa kode
+#   diganti nama di sebelahnya; label "Keluaran (Output)" = Rincian Output; baris formulir tanpa ':' tidak lagi digabung ke label sebelumnya.
+#
+# **v23.5 (2026-11-27) — perbaikan bug:**
+# - Formulir identitas: baris 'Label : nilai' di bawah tabel bergaris (mis. tabel centang Prioritas Program) tidak lagi diserap tabel itu;
+#   formulir yang label/nilainya dipusatkan vertikal ("Klasifikasi Rincian Output / (KRO)" di samping ": nilai", nilai 2 baris di samping
+#   label 1 baris) digabung per baris; baris tanpa ':' sebelum jangkar pertama ("Kementerian/Lembaga  [MASKED]") ikut formulir;
+#   "Volume/Target" & "Satuan" di tabel tepat sesudah tabel RO dikenali.
+# - Outline: romawi kecil ("i.", "ii.") dan "I." sesudah "A." = sub-daftar baru (bukan huruf ke-9); sub-bagian bergaya sama yang
+#   penomorannya mulai ulang ("D. Strategi" → "A. Metode") diturunkan; nomor tanpa tanda baca ("1 Latar Belakang", "a Dasar Hukum");
+#   daftar isi yang terlebur satu paragraf dikenali; Manajemen Risiko: "Resiko", "Manjamen", "Program Risk", "Risk Management".
+# - Tabel: nomor halaman di atas pita kaki (halaman besar) dibuang sehingga tabel lintas halaman tergabung; baris pertama/terakhir tanpa garis
+#   tepi (terpotong pergantian halaman, garis vertikal memanjang) masuk grid; header sel berwarna tanpa garis (header biru tua jadwal, header
+#   abu-abu tabel risiko) ikut tabel; bingkai halaman yang menempel pada tabel dipisahkan; judul bagian bernomor ("5 Penerima Manfaat") tidak
+#   diserap perluasan tabel; judul bagian di pita kop tidak dilewati saat menggabungkan tabel lintas halaman.
+# - Checklist: judul bagian yang muncul beberapa kali → yang BERISI dipakai (butir daftar "• Manajemen Resiko" kosong dilewati).
+# - Tanda tangan: baris jabatan/nama di atas tanda tangan tidak dilebur ke paragraf sebelumnya (isi bagian Biaya tidak hilang); potongan
+#   baris formulir ": [MASKED DATA]" bukan nama penanda tangan.
+#
+# **v23.6 (2026-11-27) — perbaikan bug:**
+# - Teks anotasi FreeText (kotak teks / mesin tik PDF, mis. nilai "Program" yang diketik di atas formulir) ikut dibaca sebagai kata.
+# - Header tabel: baris pertama formulir identitas yang nilainya bercetak tebal ("Kementerian Negara/Lembaga : [MASKED]") bukan header;
+#   sel kosong yang menjulur sampai dasar tabel tidak menjadikan seluruh tabel header.
+# - Kolom tipis kosong di tepi tabel (baris header sedikit lebih lebar dari badan tabel) dibuang, sehingga tabel jadwal lintas halaman
+#   tergabung lagi.
+# - Outline: nomor berspasi ("A . Latar Belakang"); Manajemen Risiko: "Summary Manajemen Resiko".
+# - Checklist: label gabungan "Volume Target dan Satuan : 168.500 orang" → Volume "168.500" + Satuan "orang"; "Rincian Output Kode" =
+#   Rincian Output; judul gabungan ("Manfaat Program dan Penerima Manfaat", "Tahapan dan Kurun Waktu Pencapaian Keluaran") mengisi
+#   setiap butir yang disebutnya; paragraf pendek tanpa nomor tepat di atas tabel ("Summary Manajemen Resiko Eselon I") = judul tabel.
+#
+# **v23.7 (2026-11-28) — perbaikan bug:**
+# - Teks: stempel e-sign 5 pt ("Catatan : - UU ITE …") tidak lagi melebur ke baris isi dan dibuang; bullet font simbol tersemat (U+F0B7)
+#   = "•"; teks yang tercetak saling menimpa dipisah per ketebalan huruf (judul tetap terbaca); paragraf isi yang menyebut BSSN / tanda
+#   tangan elektronik bukan blok tanda tangan.
+# - Tabel: garis bawah tautan bukan garis baris; diagram (bagan organisasi/WBS) bukan tabel; kolom tipis akibat garis header & badan tidak
+#   segaris dilebur; baris tepi tanpa garis yang dibatasi garis kiri-kanan, dan potongan tabel lanjutan yang hanya bergaris vertikal, masuk
+#   grid; kisi jadwal tanpa teks + teks kegiatan di kirinya = satu tabel; perluasan tabel ke baris pita berwarna & baris lanjutan sel.
+# - Jadwal: label bulan kosong di tengah deret diisi, label melebar 2–3 kolom, angka romawi (minggu I–IV), "M1–M12" lintas tahun = bulan.
+# - Markdown tabel: isi sel ber-rowspan ditulis sekali; sub-baris yang hanya lanjutan kalimat digabung ke baris di atasnya.
+# - Outline & checklist: daftar isi tanpa judul / dengan sub-entri tanpa nomor halaman; penomoran "1.)"; daftar "A." yang mulai ulang
+#   di bawah sub-judul = daftar bersarang; Tahapan dan Waktu = judul bermakna waktu / berisi tabel jadwal (Timeline ikut);
+#   Volume "3.342 Orang dan Rp …" dipecah; Unit Eselon I & II digabung.
+#
+# **v23.8 (2026-11-29) — perbaikan bug:**
+# - Formulir identitas lintas halaman tidak lagi menyerap judul di atas halaman berikutnya ("DAFTAR ISI") sebagai lanjutan nilai;
+#   daftar isi tanpa judul boleh berisi sub-entri tanpa nomor halaman.
+# - Outline: daftar "A." bersarang (v23.7) tidak lagi menelan bagian utama berikutnya ("E. Biaya …", "F. …") — bila nomor cocok untuk
+#   daftar utama maupun daftar bersarang, daftar utama didahulukan.
+# - Jadwal: label bulan yang melebar 2–3 kolom juga dipakai untuk membaca arsiran dari tampilan halaman; baris judul selebar tabel
+#   ("NAMA PROGRAM : …") ditulis di atas tabel ringkas, bukan di judul kolom; potongan tabel di halaman berikutnya yang jumlah
+#   kolomnya sedikit berbeda dipetakan ke kolom tabel di atasnya (tepi terdekat) sehingga tergabung.
 
 # ----------------------------------------------------------------------------------------------------------------------
 # ## 1. Import & konfigurasi
@@ -55,7 +117,7 @@ from PIL import Image
 from pdfminer.pdftypes import resolve1
 
 SCHEMA_VERSION = "1.1"
-EXTRACTOR_VERSION = "2026-11-22.llm-bagian-v23.3"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
+EXTRACTOR_VERSION = "2026-11-29.perbaikan-v23.8"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
 
 CFG = {
     "render_dpi": 200,               # render halaman untuk crop aset
@@ -104,7 +166,7 @@ CFG = {
     "text_image_ink_in_words": 0.8,  # gambar raster dengan >= 80% tintanya di bawah kotak kata native = "gambar teks" (bukan figure)
     "text_image_pad_pt": 1.5,        # kotak kata diperlebar sekian pt (pergeseran kecil antara gambar dan text layer)
     # --- formulir label : nilai (9a) ---
-    "unsigned_min_gap": 28.0, "unsigned_max_gap": 120.0,   # slot tanda tangan kosong: ruang kosong jabatan→nama (pt)
+    "unsigned_min_gap": 28.0, "unsigned_max_gap": 170.0,   # slot tanda tangan kosong: ruang kosong jabatan→nama (pt)
     "unsigned_max_ink": 0.003,       # ruang berisi objek PDF tetapi tinta tampak < 0,3% = kosong (gambar putih / tanda tangan dihapus)
     "kv_empty_max_words": 4,         # 'Label :' tanpa nilai hanya kv bila labelnya <= 4 kata (lebih panjang = kalimat pengantar "… berikut:")
     "kv_min_rows": 2,                # minimal rekaman berpemisah sejajar
@@ -373,16 +435,21 @@ def match_section(text: str) -> Optional[str]:
 NUM_RE = re.compile(r"^\s*(?P<num>([IVX]{1,5}|[A-Z]|\d{1,2}(\.\d{1,2})*|[a-z]))[\.\)]\s+(?P<rest>.+)$")
 LIST_START = re.compile(r"^\s*([-•●▪*]|\d{1,2}[\.\)]|[a-zA-Z][\.\)]|[IVX]{1,4}\.)(\s+|$)")   # "2." sendirian (isi item disamarkan/dihapus) juga item
 KV_RE = re.compile(r"^(?P<k>[A-Za-z][A-Za-z0-9 /\.\-\(\)&]{1,60}?)\s*:\s*(?P<v>.*)$")
-NIP_ANY_RE = re.compile(r"\bN\.?\s?I\.?\s?P\b\.?")          # label NIP, dengan atau tanpa angka (angka bisa disamarkan / tertutup)
+NIP_ANY_RE = re.compile(r"\b(?:N\.?\s?I\.?\s?P|Nip)\b\.?")          # label NIP, dengan atau tanpa angka (angka bisa disamarkan / tertutup)
 
 
-NIP_VAL_RE = re.compile(r"\bN\.?\s?I\.?\s?P\b\.?\s*[:.]?\s*(?P<v>.*)$")
+NIP_VAL_RE = re.compile(r"\b(?:N\.?\s?I\.?\s?P|Nip)\b\.?\s*[:.]?\s*(?P<v>.*)$")
+NIP_LINE_RE = re.compile(r"^\s*(?:N\.?\s?I\.?\s?P\b|Nip\b|\[?\s*MASKED[^\]]*?\bNIP\b)")   # baris NIP: "NIP. 1985…", "NIP: [MASKED…]", "[MASKED NIP]", "[MASKED DATA-NIP-03]"
+_MASK_TOKEN_RE = re.compile(r"\[?\s*MASKED[^\]]*\]?", re.I)
+PEJABAT_MASK_RE = re.compile(r"^\s*\[?\s*MASKED\b[^\]]*?\b(PEJABAT|NAMA)\b[^\]]*\]?\s*$")   # baris nama pejabat yang disamarkan
 
 
 def nip_value(text: str) -> Optional[str]:
     """Nilai setelah label NIP: angka (spasi dibuang) atau teks apa adanya bila disamarkan (mis. '[MASKED DATA-NIP-31]'). None bila kosong."""
     m = NIP_VAL_RE.search(text or "")
     if not m: return None
+    mk = next((x for x in _MASK_TOKEN_RE.finditer(text or "") if x.end() > m.start()), None)
+    if mk: return mk.group(0).strip()                                           # "[MASKED NIP]" / "[MASKED DATA-NIP-03]" / "NIP. [MASKED …]" → token utuh
     v = m.group("v").strip()
     if not v or re.fullmatch(r"[.\-_\s…]*", v): return None                    # "NIP. ........" = kolom NIP kosong
     return re.sub(r"\s+", "", v) if re.fullmatch(r"[\d\s]{10,30}", v) else v
@@ -462,16 +529,138 @@ class AssetManager:
 # **Token samaran `[MASKED …]`**: potongan token di baris yang sama digabung menjadi satu kata selebar satu karakter di posisi awalnya, sehingga
 # token selalu ikut sel tempat ia dimulai (tidak meluber ke kolom tetangga). `CFG["mask_token_text"] = "X"` mengganti teksnya; `CFG["mask_tokens"] = False` mematikan.
 
+_SYMBOL_FONT_MAP = {   # v23.6: font simbol → karakter yang TAMPAK (centang/silang/kotak di tabel status & jadwal); bullet tidak diubah
+    "wingdings2": {"P": "✓", "O": "✗", "R": "☑", "T": "☒", "£": "☐"},
+    "wingdings": {"ü": "✓", "û": "✗", "þ": "☑", "ý": "☒", "¨": "☐"},
+    "webdings": {"a": "✓"},
+    "symbol": {"Ö": "√", "·": "•"},                                   # Symbol 0xB7 (sering PUA U+F0B7) = bullet
+}
+
+
+def _symbol_text(t: str, fontname: Optional[str]) -> str:
+    fn = re.sub(r"^[A-Z]{6}\+", "", fontname or "").lower().replace("-", "").replace(" ", "")
+    if any(0xE000 <= ord(ch) <= 0xF8FF for ch in t) and not fn.startswith(("wingdings", "webdings", "symbol")):
+        return t.translate(_PUA_MAP)
+    if fn.startswith("wingdings3"): return t
+    key = next((k for k in ("wingdings2", "wingdings", "webdings", "symbol") if fn.startswith(k)), None)
+    if key is None: return t
+    mp = _SYMBOL_FONT_MAP[key]
+    return "".join(mp.get(chr(ord(ch) - 0xF000) if 0xF020 <= ord(ch) <= 0xF0FF else ch, ch) for ch in t)   # PUA F0xx = kode simbol
+
+
+_PUA_MAP = {0xF0B7: "•", 0xF0A7: "▪", 0xF0D8: "➢", 0xF0E0: "➔", 0xF0FC: "✓", 0xF076: "❖", 0xF06E: "■", 0xF06C: "●"}   # v23.7: font simbol
+# tersemat bernama generik ("F2") — kode area-pribadi yang hampir pasti bullet/centang
+
+
+_AP_TOKEN_RE = re.compile(r"(?P<tm>(?:[-+\d.]+\s+){6}Tm)|(?P<td>(?:[-+\d.]+\s+){2}T[dD])|(?P<tl>[-+\d.]+\s+TL)|(?P<tf>/\S+\s+[-+\d.]+\s+Tf)|"
+                          r"(?P<tstar>T\*)|(?P<tj>\[(?:\\.|[^\]\\])*\]\s*TJ|\((?:\\.|[^)\\])*\)\s*(?:Tj|'))|(?P<bt>\bBT\b)")
+_AP_PART_RE = re.compile(r"\((?:\\.|[^)\\])*\)|<[0-9A-Fa-f\s]*>|[-+]?\d*\.?\d+")
+
+
+def _ap_literal(s: str) -> Optional[str]:
+    """String literal PDF "(...)" → teks (escape \\n, \\(, \\), oktal). String hex → None (encoding font tidak diketahui)."""
+    if s.startswith("<"): return None
+    s = re.sub(r"\\([0-7]{1,3})", lambda m: chr(int(m.group(1), 8)), s[1:-1])
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "r": "\n", "t": " ", "b": "", "f": ""}.get(m.group(1), m.group(1)), s)
+
+
+def _ap_runs(data: str) -> Optional[List[tuple]]:
+    """Run teks appearance stream anotasi → [(x, baseline_y, ukuran, teks)] dalam koordinat form; None bila ada string yang tak terbaca."""
+    runs: List[tuple] = []; lx = ly = 0.0; size = 10.0; scale = 1.0; tl = 0.0; cx = None
+    for m in _AP_TOKEN_RE.finditer(data):
+        g, tok = m.lastgroup, m.group(0)
+        if g == "bt": lx = ly = 0.0; scale = 1.0; cx = None
+        elif g == "tm": v = [float(x) for x in tok.split()[:6]]; lx, ly, scale = v[4], v[5], (abs(v[3]) or 1.0); cx = lx
+        elif g == "td":
+            v = [float(x) for x in tok.split()[:2]]; lx += v[0] * scale; ly += v[1] * scale; cx = lx
+            if tok.endswith("TD"): tl = -v[1]
+        elif g == "tl": tl = float(tok.split()[0])
+        elif g == "tstar": ly -= tl * scale; cx = lx
+        elif g == "tf": size = float(tok.split()[-2]) or size
+        elif g == "tj":
+            if tok.rstrip().endswith("'"): ly -= tl * scale; cx = lx
+            body = tok[:tok.rfind("]") + 1] if tok.startswith("[") else tok[:tok.rfind(")") + 1]
+            txt = ""
+            for p in _AP_PART_RE.findall(body[1:-1] if tok.startswith("[") else body):
+                if p[0] in "(<":
+                    t = _ap_literal(p)
+                    if t is None: return None
+                    txt += t
+                elif -float(p) >= 250: txt += " "                       # geser besar di dalam TJ = spasi
+            if cx is None: cx = lx
+            runs.append((cx, ly, size * scale, txt)); cx += 0.5 * size * scale * len(txt)
+    return runs
+
+
+def annot_text_words(page, existing: Optional[List[dict]] = None) -> List[dict]:
+    """v23.6: teks anotasi FreeText (kotak teks / mesin tik PDF yang TAMPAK di halaman, mis. nilai "Program" yang diketik di atas formulir
+    identitas) sebagai kata biasa. Posisi baris dari appearance stream (Tm/Td + Tj/TJ); bila tidak terbaca, /Contents ditata ulang di dalam
+    /Rect (lebar karakter ≈ 0,5 × ukuran font). Anotasi tersembunyi dan anotasi yang teksnya sudah ada di lapisan teks dilewati."""
+    out: List[dict] = []
+    try: annots = page.annots or []
+    except Exception: return out
+    for a in annots:
+        try:
+            raw = a.get("data") or {}
+            if getattr(resolve1(raw.get("Subtype")), "name", None) != "FreeText": continue
+            if int(resolve1(raw.get("F")) or 0) & 34: continue                                  # Hidden (2) / NoView (32)
+            content = clean(_pdf_str(raw.get("Contents")).replace("\r", "\n"))
+            if not content: continue
+            x0, top, x1, bottom = (float(a[k]) for k in ("x0", "top", "x1", "bottom"))
+            da = _pdf_str(raw.get("DA")) + " " + _pdf_str(raw.get("DS"))
+            m = re.search(r"([\d.]+)\s+Tf", da) or re.search(r"font-size:\s*([\d.]+)", da)
+            size = float(m.group(1)) if m and float(m.group(1)) > 0 else 10.0
+            bold = bool(re.search(r"bold", da, re.I)) and not re.search(r"font-weight:\s*normal", da, re.I)
+            lines: List[tuple] = []                                                              # (x0, baseline, ukuran, teks, x1)
+            ap = resolve1(raw.get("AP")); n = resolve1(ap.get("N")) if isinstance(ap, dict) else None
+            if n is not None and hasattr(n, "get_data"):
+                runs = _ap_runs(n.get_data().decode("latin-1"))
+                if runs and re.sub(r"\s+", "", "".join(r[3] for r in runs)) == re.sub(r"\s+", "", content):
+                    bb = [float(resolve1(v)) for v in resolve1(n.get("BBox"))]
+                    sx = (x1 - x0) / max(1e-6, bb[2] - bb[0]); sy = (bottom - top) / max(1e-6, bb[3] - bb[1])
+                    by_line: Dict[float, list] = {}
+                    for rx, ry, rs, rt in runs: by_line.setdefault(round(ry, 1), []).append((rx, rs, rt))
+                    for ry, rr in by_line.items():
+                        rr.sort(key=lambda r: r[0]); txt, end = "", None
+                        for rx, rs, rt in rr:
+                            if end is not None and rx - end > 0.2 * rs and not txt.endswith(" ") and not rt.startswith(" "): txt += " "
+                            txt += rt; end = rx + 0.5 * rs * len(rt)
+                        if txt.strip(): lines.append((x0 + (rr[0][0] - bb[0]) * sx, top + (bb[3] - ry) * sy, rr[0][1] * sy, txt, x0 + (end - bb[0]) * sx))
+            if not lines:                                                                        # tanpa appearance stream: tata ulang /Contents
+                cw = 0.5 * size; avail = max(4 * cw, (x1 - x0) - 4); y = top + 2 + 0.85 * size
+                for para in content.split("\n"):
+                    cur = ""
+                    for wd in para.split():
+                        if cur and (len(cur) + 1 + len(wd)) * cw > avail:
+                            lines.append((x0 + 2, y, size, cur, x0 + 2 + len(cur) * cw)); y += 1.15 * size; cur = wd
+                        else: cur = (cur + " " + wd).strip()
+                    if cur: lines.append((x0 + 2, y, size, cur, x0 + 2 + len(cur) * cw)); y += 1.15 * size
+            ws = []
+            for lx0, base, sz, txt, lx1 in lines:
+                step = max(0.1, (lx1 - lx0) / max(1, len(txt)))
+                for mm in re.finditer(r"\S+", txt):
+                    ws.append({"text": clean(mm.group(0)), "x0": lx0 + mm.start() * step, "x1": lx0 + mm.end() * step,
+                               "top": base - 0.8 * sz, "bottom": base + 0.2 * sz, "bold": bold, "size": float(sz), "used": False})
+            if existing and ws:                                                                  # sudah diratakan ke lapisan teks: jangan dobel
+                inside = {w["text"] for w in existing if x0 - 2 <= (w["x0"] + w["x1"]) / 2 <= x1 + 2 and top - 2 <= (w["top"] + w["bottom"]) / 2 <= bottom + 2}
+                if sum(w["text"] in inside for w in ws) >= 0.5 * len(ws): continue
+            out += ws
+        except Exception:
+            continue
+    return out
+
+
 def page_words(page) -> List[dict]:
     ws = page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False, use_text_flow=False,
                             extra_attrs=["fontname", "size"])
     out = []
     for w in ws:
-        t = clean(w["text"].replace("\u00ad", "-"))          # soft hyphen yang DIGAMBAR = tanda hubung tampak (mis. "[MASKED DATA-NIP-16]")
+        t = clean(_symbol_text(w["text"].replace("\u00ad", "-"), w.get("fontname")))   # soft hyphen yang DIGAMBAR = tanda hubung tampak; v23.6: centang Wingdings
         if t:
             out.append({"text": t, "x0": w["x0"], "x1": w["x1"], "top": w["top"], "bottom": w["bottom"],
                         "bold": bool(BOLD_RE.search(w.get("fontname") or "")), "size": float(w.get("size") or 0), "used": False,
                         **({"conf": w["conf"]} if "conf" in w else {})})
+    out += annot_text_words(page, out)                                  # v23.6: teks anotasi FreeText
     return collapse_mask_tokens(out)
 
 
@@ -519,17 +708,36 @@ def collapse_mask_tokens(words: List[dict]) -> List[dict]:
     return out
 
 
+def _split_overprint(lines: List[dict]) -> List[dict]:
+    """v23.7: baris yang kata-katanya SALING MENIMPA (dua teks dicetak di posisi yang sama, mis. judul tebal "E. Strategi Pencapaian
+    Keluaran" tertimpa butir "1. Pelatihan …") dipisah per ketebalan huruf: kata tebal = satu baris, kata biasa = baris berikutnya."""
+    out: List[dict] = []
+    for ln in lines:
+        ws = sorted(ln["words"], key=lambda w: w["x0"])
+        ov = sum(1 for a, b in zip(ws, ws[1:]) if a["x1"] - b["x0"] > 0.4 * max(0.1, min(a["x1"] - a["x0"], b["x1"] - b["x0"])))
+        bold = [w for w in ws if w["bold"]]; reg = [w for w in ws if not w["bold"]]
+        if ov >= 2 and bold and reg:
+            for part in (bold, reg): out.append({**ln, "words": part, "cy": sum((w["top"] + w["bottom"]) / 2 for w in part) / len(part)})
+        else:
+            out.append(ln)
+    return out
+
+
 def words_to_lines(words: List[dict]) -> List[dict]:
     ws = sorted(words, key=lambda w: ((w["top"] + w["bottom"]) / 2, w["x0"]))
     lines: List[dict] = []
     for w in ws:
-        cy, h = (w["top"] + w["bottom"]) / 2, w["bottom"] - w["top"]
+        cy, h = (w["top"] + w["bottom"]) / 2, w["bottom"] - w["top"]; s = float(w.get("size") or 0)
+        mk = bool(MASK_OPEN_RE.match(w["text"]))                               # token samaran (huruf kecil sisipan alat penyamar) tetap sebaris
         for ln in reversed(lines[-3:]):
-            if abs(ln["cy"] - cy) < 0.5 * max(h, ln["h"]):
+            # v23.7: ukuran huruf berbeda >= 1,8x (stempel e-sign 5 pt yang menimpa teks isi 10–12 pt) bukan satu baris
+            if abs(ln["cy"] - cy) < 0.5 * max(h, ln["h"]) and (not s or not ln["sz"] or mk or max(s, ln["sz"]) < 1.8 * min(s, ln["sz"])):
                 ln["words"].append(w); n = len(ln["words"])
+                if not ln["sz"] and not mk: ln["sz"] = s
                 ln["cy"] = (ln["cy"] * (n - 1) + cy) / n; ln["h"] = max(ln["h"], h); break
         else:
-            lines.append({"cy": cy, "h": h, "words": [w]})
+            lines.append({"cy": cy, "h": h, "words": [w], "sz": 0.0 if mk else s})
+    lines = _split_overprint(lines)
     for ln in lines:
         ln["words"].sort(key=lambda w: w["x0"])
         ws_ = ln["words"]
@@ -641,6 +849,16 @@ def cell_fill(box, fills, limit_area=None) -> Optional[str]:
 def _is_numericish(t): return bool(re.fullmatch(r"[\d\.\,\s%Rp\-/]+", t or "")) and any(ch.isdigit() for ch in (t or ""))
 
 
+def _identity_form_rows(cells: List[Cell], hdr: int, n_cols: int) -> bool:
+    """v23.6: baris "header" = baris formulir identitas (kolom pertama label identitas TOR, mis. "Kementerian Negara/Lembaga | : | [MASKED]"
+    yang nilainya bercetak tebal) di tabel label–nilai (<= 4 kolom) yang kolom pertamanya memuat >= 3 label identitas → bukan header."""
+    key = globals().get("_ck_label_key")
+    if key is None or n_cols > 4: return False
+    col0 = [c for c in cells if c.c == 0 and c.text]
+    if sum(key(c.text) is not None for c in col0) < 3: return False
+    return all(key(c.text) is not None for c in col0 if c.r < hdr) and any(c.r < hdr for c in col0)
+
+
 def detect_headers(cells: List[Cell], n_rows, n_cols, words_by_cell) -> Tuple[int, str]:
     """Baris header di bagian atas: sel BERTEKS bertulisan tebal ATAU berlatar warna header; fallback heuristik baris pertama.
     Bila semua baris (≥ 2) memenuhi syarat header, tabel dianggap TANPA header (tulisan tebal/warna di seluruh tabel bukan penanda header).
@@ -687,9 +905,10 @@ def detect_headers(cells: List[Cell], n_rows, n_cols, words_by_cell) -> Tuple[in
         if (row0 and all(c.text for c in row0) and not any(_is_numericish(c.text) or re.fullmatch(r"\W*", c.text) for c in row0)
                 and any(_is_numericish(c.text) for c in body) and all(len(c.text) < 60 for c in row0)):
             hdr, src = 1, "first_row_heuristic"
-    for c in cells:                                    # perluas bila sel header menjulur ke bawah (rowspan)
-        if c.r < hdr and c.r + c.rowspan > hdr: hdr = c.r + c.rowspan
+    for c in cells:                                    # perluas bila sel header menjulur ke bawah (rowspan); v23.6: sel KOSONG yang menjulur
+        if c.r < hdr and c.r + c.rowspan > hdr and (c.text or c.r + c.rowspan < n_rows): hdr = c.r + c.rowspan   # sampai dasar tabel bukan header
     if hdr >= n_rows and n_rows > 1: hdr = 0          # SEMUA baris "header" (mis. tabel identitas yang seluruhnya tebal) = tidak ada header
+    if hdr and _identity_form_rows(cells, hdr, n_cols): hdr = 0   # v23.6: baris formulir identitas bernilai tebal bukan header
     return hdr, (src if hdr else "none")
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -788,6 +1007,139 @@ def _paint_hidden(o: dict, bg: List[tuple]) -> bool:
     return not any(min(x1 + pad, b[2]) > max(x0 - pad, b[0]) and min(bt + pad, b[3]) > max(tp - pad, b[1]) for b in bg)
 
 
+def _fill_band_cells(page, seg_v: Optional[list] = None) -> List[tuple]:
+    """v23.5: header tabel yang selnya hanya digambar sebagai bidang warna TANPA garis (mis. header biru tua bertulisan putih "No | Aktivitas |
+    PIC | M1..M12" di atas tabel jadwal bergaris): tepi selnya tidak tercatat sebagai garis sehingga header lepas dari tabel. Bidang berwarna
+    (bukan putih, tanpa garis tepi) yang bersentuhan menjadi rangkaian >= 4 bidang berwarna SAMA dan >= 40% di antaranya berisi teks → tepi
+    tiap bidang dipakai sebagai garis tabel. Bidang di dalam bidang lain berwarna sama (arsiran paragraf) diabaikan; batang Gantt / grafik
+    (tanpa teks) tidak memenuhi syarat."""
+    rs, seen = [], set()
+    for r in page.rects:
+        if not r.get("fill") or r.get("stroke") or _white_paint(r.get("non_stroking_color")) or _paint_vals(r.get("non_stroking_color")) is None: continue
+        pv = _paint_vals(r.get("non_stroking_color"))
+        if (len(pv) == 4 and max(pv) <= 0.08) or (len(pv) != 4 and min(pv) >= 0.92): continue    # hampir putih (arsiran teks 0,98) bukan sel header
+        if r["x1"] - r["x0"] <= 3 or r["bottom"] - r["top"] <= 8: continue
+        k = tuple(round(r[a], 1) for a in ("x0", "top", "x1", "bottom"))
+        if k in seen: continue
+        seen.add(k); rs.append(r)
+    if len(rs) < 4 or len(rs) > 600: return []
+    area = lambda r: (r["x1"] - r["x0"]) * (r["bottom"] - r["top"])
+    rs = [r for r in rs if not any(o is not r and _same_paint(o.get("non_stroking_color"), r.get("non_stroking_color")) and o["x0"] <= r["x0"] + 0.6
+                                   and o["x1"] >= r["x1"] - 0.6 and o["top"] <= r["top"] + 0.6 and o["bottom"] >= r["bottom"] - 0.6
+                                   and area(o) > 1.02 * area(r) for o in rs)]
+    def touch(a, b):
+        if not _same_paint(a.get("non_stroking_color"), b.get("non_stroking_color")): return False
+        ov_y = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"]); ov_x = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
+        side = (abs(a["x1"] - b["x0"]) <= 1.5 or abs(b["x1"] - a["x0"]) <= 1.5) and ov_y > 0.5 * min(a["bottom"] - a["top"], b["bottom"] - b["top"])
+        stack = (abs(a["bottom"] - b["top"]) <= 1.5 or abs(b["bottom"] - a["top"]) <= 1.5) and ov_x > 2
+        return side or stack
+    parent = list(range(len(rs)))
+    def find(a):
+        while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
+        return a
+    for i in range(len(rs)):
+        for j in range(i + 1, len(rs)):
+            if touch(rs[i], rs[j]): parent[find(i)] = find(j)
+    groups: Dict[int, list] = {}
+    for i in range(len(rs)): groups.setdefault(find(i), []).append(rs[i])
+    chars = [c for c in page.chars if (c.get("text") or "").strip()]
+    def has_text(r):
+        return any(r["x0"] <= (c["x0"] + c["x1"]) / 2 <= r["x1"] and r["top"] <= (c["top"] + c["bottom"]) / 2 <= r["bottom"] for c in chars)
+    out = []
+    for g in groups.values():
+        if len(g) < 4: continue
+        if sum(r["x1"] - r["x0"] < 6 for r in g) > 0.2 * len(g): continue     # celah antar-kata = arsiran/sorotan teks per kata, bukan sel
+        if sum(has_text(r) for r in g) < 0.4 * len(g): continue
+        # rangkaian = HEADER: teksnya tebal, atau bersambung dengan garis tabel (garis vertikal di batas sel meneruskan dari tepi atas/bawah
+        # rangkaian atau membingkainya). Baris isi tabel zebra (berwarna selang-seling, teks biasa, tanpa garis vertikal) tidak dipecah per baris.
+        xs_b = {round(v, 1) for r in g for v in (r["x0"], r["x1"])}
+        top, bot = min(r["top"] for r in g), max(r["bottom"] for r in g)
+        inb = [c for c in chars if any(r["x0"] <= (c["x0"] + c["x1"]) / 2 <= r["x1"] and r["top"] <= (c["top"] + c["bottom"]) / 2 <= r["bottom"] for r in g)]
+        bold = sum(bool(re.search(r"bold|black|heavy|medium|mdm|demi|semi|,b$", str(c.get("fontname") or ""), re.I)) for c in inb) >= 0.6 * max(1, len(inb))
+        if not bold and not any(any(abs(x - xb) <= 2.0 for xb in xs_b) and (abs(a - bot) <= 3.0 or abs(b - top) <= 3.0 or (a <= top + 3.0 and b >= bot - 3.0))
+                                for x, a, b in (seg_v or [])): continue      # header tebal, atau garis vertikal meneruskan / membingkai rangkaian
+        out += [(r["x0"], r["top"], r["x1"], r["bottom"]) for r in g]
+    return out
+
+
+def _fill_grid_lines(page, seg_h: list, seg_v: list) -> List[tuple]:
+    """v23.6: tabel TANPA garis yang sel-selnya hanya dibentuk bidang isi bersambung (latar putih & abu muda bergantian, pemisah tipis sebagian;
+    mis. tabel "No. | Penerima Manfaat | Deskripsi Manfaat"). Bidang isi >= 12x10 pt (bukan latar halaman, bukan arsiran baris di dalam bidang
+    lain) yang saling menempel dikelompokkan; kelompok >= 6 bidang yang tepinya membentuk kisi >= 3 kolom-garis x >= 3 baris-garis, menutup
+    >= 60% kotaknya, >= 50% bidangnya berteks dan >= 2 kolom berteks di >= 2 baris → garis kisi sintetis (tidak melintasi bidang yang
+    membentang beberapa sel = sel merged; sel tanpa bidang di tengah kisi tetap dibatasi). Dilewati bila garis vertikal yang ada sudah
+    menutup >= 50% garis kisi (tabel bergaris biasa: tidak diubah). Return [(x0, y0, x1, y1)] garis."""
+    W, H = float(page.width), float(page.height); tol = 1.5
+    rs = []; colr: Dict[tuple, str] = {}
+    for r in page.rects:
+        if not r.get("fill"): continue
+        x0, tp, x1, bt = float(r["x0"]), float(r["top"]), float(r["x1"]), float(r["bottom"])
+        if x1 - x0 < 12 or bt - tp < 10 or (x1 - x0) * (bt - tp) > 0.5 * W * H: continue
+        k = (round(x0, 1), round(tp, 1), round(x1, 1), round(bt, 1)); rs.append(k)
+        colr.setdefault(k, to_hex(r.get("non_stroking_color")) or str(r.get("non_stroking_color")))
+    rs = list(dict.fromkeys(rs))
+    if len(rs) < 6 or len(rs) > 400: return []                                     # > 400 bidang: grafik/arsiran rapat, bukan kasus ini
+    rs = [r for r in rs if not any(o != r and o[0] <= r[0] + 0.6 and o[1] <= r[1] + 0.6 and o[2] >= r[2] - 0.6 and o[3] >= r[3] - 0.6 for o in rs)]
+    parent = list(range(len(rs)))
+    def find(a):
+        while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
+        return a
+    def touch(a, b):
+        ov_y = min(a[3], b[3]) - max(a[1], b[1]); ov_x = min(a[2], b[2]) - max(a[0], b[0])
+        side = (abs(a[2] - b[0]) <= tol or abs(b[2] - a[0]) <= tol) and ov_y > 0.5 * min(a[3] - a[1], b[3] - b[1])
+        stack = (abs(a[3] - b[1]) <= tol or abs(b[3] - a[1]) <= tol) and ov_x > 0.5 * min(a[2] - a[0], b[2] - b[0])
+        return side or stack
+    for i in range(len(rs)):
+        for j in range(i + 1, len(rs)):
+            if touch(rs[i], rs[j]): parent[find(i)] = find(j)
+    groups: Dict[int, list] = {}
+    for i, r in enumerate(rs): groups.setdefault(find(i), []).append(r)
+    chars = [((c["x0"] + c["x1"]) / 2, (c["top"] + c["bottom"]) / 2) for c in page.chars if (c.get("text") or "").strip()]
+    def clus(vals):
+        out: List[List[float]] = []
+        for v in sorted(vals):
+            if out and v - out[-1][-1] <= tol: out[-1].append(v)
+            else: out.append([v])
+        return [sum(g) / len(g) for g in out]
+    lines: List[tuple] = []
+    for g in groups.values():
+        if len(g) < 6: continue
+        xs = clus([v for r in g for v in (r[0], r[2])]); ys = clus([v for r in g for v in (r[1], r[3])])
+        if len(xs) < 3 or len(ys) < 3 or len(xs) - 1 > 15: continue
+        # kolom KONSISTEN: setiap garis kolom bagian dalam dipakai tepi bidang di >= 2 baris (sorotan per kata / per baris teks — posisi x
+        # berbeda tiap baris — bukan kisi tabel)
+        rows_at = lambda x: len({j for r in g for j in range(len(ys) - 1) if (abs(r[0] - x) <= tol or abs(r[2] - x) <= tol)
+                                 and r[1] <= ys[j] + tol and r[3] >= ys[j + 1] - tol})
+        if any(rows_at(x) < 2 for x in xs[1:-1]): continue
+        if len({colr.get(r) for r in g}) < 2: continue          # zebra = >= 2 warna; latar putih per baris teks (tak tampak) bukan kisi tabel
+        per_row = [sum(1 for r in g if r[1] <= ys[j] + tol and r[3] >= ys[j + 1] - tol) for j in range(len(ys) - 1)]
+        if sum(n >= 2 for n in per_row) < 0.5 * len(per_row): continue   # sebagian besar baris = >= 2 sel berdampingan
+        bx = (xs[0], ys[0], xs[-1], ys[-1]); area = (bx[2] - bx[0]) * (bx[3] - bx[1])
+        if area <= 0 or sum((r[2] - r[0]) * (r[3] - r[1]) for r in g) < 0.6 * area: continue
+        has = lambda b: any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for x, y in chars)
+        if sum(has(r) for r in g) < 0.5 * len(g): continue
+        tcols = sum(1 for k in range(len(xs) - 1) if sum(has((xs[k], ys[j], xs[k + 1], ys[j + 1])) for j in range(len(ys) - 1)) >= 2)
+        if tcols < 2: continue
+        need = (len(xs) - 2) * (bx[3] - bx[1])                                      # garis kolom bagian dalam yang sudah ada?
+        have = sum(max(0.0, min(b, bx[3]) - max(a, bx[1])) for x in xs[1:-1] for (vx, a, b) in seg_v if abs(vx - x) <= tol)
+        if need > 0 and have >= 0.5 * need: continue
+        def free(intv, cross):                                                       # interval dikurangi bidang yang melintasinya
+            segs = [intv]
+            for a, b in sorted(cross):
+                nxt = []
+                for s0, s1 in segs:
+                    if b <= s0 or a >= s1: nxt.append((s0, s1)); continue
+                    if a > s0: nxt.append((s0, a))
+                    if b < s1: nxt.append((b, s1))
+                segs = nxt
+            return [s for s in segs if s[1] - s[0] >= 3]
+        for x in xs:
+            for a, b in free((ys[0], ys[-1]), [(r[1], r[3]) for r in g if r[0] < x - tol and r[2] > x + tol]): lines.append((x, a, x, b))
+        for y in ys:
+            for a, b in free((xs[0], xs[-1]), [(r[0], r[2]) for r in g if r[1] < y - tol and r[3] > y + tol]): lines.append((a, y, b, y))
+    return lines
+
+
 def collect_edges(page) -> List[dict]:
     tol = CFG["edge_slant_tol"]; seg_h: list = []; seg_v: list = []
     bg = _colored_bg(page)          # garis putih di atas latar putih tidak tampak → bukan tepi; di atas sel berwarna tetap tepi
@@ -814,12 +1166,36 @@ def collect_edges(page) -> List[dict]:
         if _paint_hidden(c, bg): continue
         pts = c.get("pts") or []
         for (xa, ya), (xb, yb) in zip(pts, pts[1:]): add(xa, ya, xb, yb)
+    for gx0, gy0, gx1, gy1 in _fill_grid_lines(page, seg_h, seg_v): add(gx0, gy0, gx1, gy1)   # v23.6: kisi dari bidang isi tanpa garis
+    sv = list(seg_v); bands = _fill_band_cells(page, sv)                         # v23.5: header sel berwarna tanpa garis
+    for x0, tp, x1, bt in bands:
+        add(x0, tp, x1, tp); add(x0, bt, x1, bt)
+        ruled = any(min(b, bt) - max(a, tp) >= 0.5 * (bt - tp) for _x, a, b in sv)    # baris header ini sudah punya garis vertikal tabel?
+        for x, other in ((x0, 2), (x1, 0)):
+            shared = any(abs(o[other] - x) <= 1.5 and min(o[3], bt) - max(o[1], tp) > 0 for o in bands)   # batas antar-sel rangkaian
+            if not ruled or shared or any(abs(x - v[0]) <= 2.0 for v in sv): add(x, tp, x, bt)
+            # tepi luar rangkaian yang tidak segaris garis kolom (sel header yang melebar keluar tabel) tidak menambah kolom
     # garis tebal Word digambar PER SEL (potongan pattern selebar sel + potongan hitam 0,6 pt di persilangan): potongan sejajar yang bersambung
     # disatukan dulu, baru syarat panjang >= 4x tebal diuji pada sambungannya (kolom sempit tidak lagi menggagalkan garis)
     for items, out in ((thick_h, seg_h), (thick_v, seg_v)):
         for a0, a1, b0, b1 in _rule_runs(items):
             if b1 - b0 >= 4 * (a1 - a0): out.append(((a0 + a1) / 2, b0, b1))
+    chars = [c for c in page.chars if (c.get("text") or "").strip()]
+    seg_h = [s for s in seg_h if not _underline_seg(s, chars, seg_v)]            # v23.7: garis bawah tautan bukan garis baris
     return _merge_axis(seg_h, "h") + _merge_axis(seg_v, "v")
+
+
+def _underline_seg(s: tuple, chars: List[dict], seg_v: list) -> bool:
+    """v23.7: garis horizontal = GARIS BAWAH teks (tautan/hyperlink) bila tepat di bawah satu baris teks, selebar teks itu (tepi kiri <= 2 pt,
+    kanan <= 3 pt dari ujung teks; huruf menutup >= 70% panjangnya) dan ujung-ujungnya tidak menyentuh garis vertikal. Dulu garis bawah
+    tautan memecah satu sel menjadi beberapa sub-baris."""
+    y, x0, x1 = s
+    if x1 - x0 < 3: return False
+    above = [c for c in chars if c["top"] < y <= c["bottom"] + 2.5 and y >= (c["top"] + c["bottom"]) / 2 and x0 - 1 <= (c["x0"] + c["x1"]) / 2 <= x1 + 1]
+    if not above: return False
+    if abs(min(c["x0"] for c in above) - x0) > 2 or abs(max(c["x1"] for c in above) - x1) > 3: return False
+    if sum(c["x1"] - c["x0"] for c in above) < 0.7 * (x1 - x0): return False
+    return not any(abs(vx - xe) <= 2 and a - 1 <= y <= b + 1 for vx, a, b in seg_v for xe in (x0, x1))
 
 
 def _rule_runs(items: List[tuple]) -> List[tuple]:
@@ -905,8 +1281,15 @@ def grid_from_edges(edges: List[dict]):
     vt = [e for e in edges if e["o"] == "v"]
     above = [e["a"] for e in vt if e["a"] < ys2[0] - 6]; below = [e["b"] for e in vt if e["b"] > ys2[-1] + 6]
     need_v = max(2, 0.5 * len(xs2))
-    hints = {"v_top": float(np.median(above)) if len(above) >= need_v else None,
-             "v_bot": float(np.median(below)) if len(below) >= need_v else None,
+    def outer(top: bool):                                                  # v23.7: garis tepi kiri & kanan memanjang (baris kelompok tanpa
+        sides = []                                                         # garis atas, kolom di dalamnya tanpa garis) juga petunjuk
+        for xe in (xs2[0], xs2[-1]):
+            v = [(e["a"] if top else e["b"]) for e in vt if abs(e["pos"] - xe) <= 2 and ((e["a"] < ys2[0] - 6) if top else (e["b"] > ys2[-1] + 6))]
+            if not v: return None
+            sides.append(min(v) if top else max(v))
+        return max(sides) if top else min(sides)
+    hints = {"v_top": float(np.median(above)) if len(above) >= need_v else outer(True),
+             "v_bot": float(np.median(below)) if len(below) >= need_v else outer(False),
              "open_top": [j for j in range(len(xs2) - 1) if cover(hcov[0], xs2[j], xs2[j + 1]) < frac * (xs2[j + 1] - xs2[j])],
              "open_bot": [j for j in range(len(xs2) - 1) if cover(hcov[-1], xs2[j], xs2[j + 1]) < frac * (xs2[j + 1] - xs2[j])]}
     return xs2, ys2, sorted(specs, key=lambda s: (s["r"], s["c"])), sorted(set(warns)), hints
@@ -933,7 +1316,10 @@ def _time_candidate_cols(cells: List[Cell], hdr: int, xs, n_rows: int, n_cols: i
     best = (0, 0)
     if hdr:
         row = {c.c: c for c in cells if c.r + c.rowspan == hdr}                    # sel yang tepi bawahnya = batas bawah header
-        keys = [(_time_key(row[k].text) if k in row and row[k].colspan == 1 else None) for k in range(n_cols)]
+        keys = [None] * n_cols                                                   # v23.8: label melebar 2–3 kolom (garis tak segaris)
+        for c0, c in row.items():                                                # berlaku untuk tiap kolom yang ditutupnya
+            if c.colspan <= 3 and _time_key(c.text) is not None:
+                for k in range(c0, min(n_cols, c0 + c.colspan)): keys[k] = _time_key(c.text)
         i = 0
         while i < n_cols:
             if keys[i] is None: i += 1; continue
@@ -961,10 +1347,25 @@ def _collapse_sliver_cols(cells: List[Cell], xs: List[float]) -> Tuple[List[floa
     dikurangi, tepi yang lebih jarang dipakai sel dibuang. Return (tepi kolom baru, jumlah kolom dilebur)."""
     xs = list(xs); n_done = 0
     while len(xs) - 1 >= 3:
-        n = len(xs) - 1; widths = [xs[i + 1] - xs[i] for i in range(n)]; lim = min(CFG["sliver_col_pt"], 0.5 * float(np.median(widths)))
+        n = len(xs) - 1; widths = [xs[i + 1] - xs[i] for i in range(n)]
+        wide = [w for w in widths if w > CFG["sliver_col_pt"]] or widths                 # v23.7: median kolom NON-tipis (kolom tipis yang banyak
+        lim = min(CFG["sliver_col_pt"], 0.65 * float(np.median(wide)))                   # — header & badan tak segaris di tiap bulan — tidak menurunkan ambang)
         k = next((k for k in range(n) if widths[k] <= lim and (cov := [c for c in cells if c.c <= k < c.c + c.colspan])
                   and all(c.colspan >= 2 for c in cov)), None)
-        if k is None: break
+        if k is None:
+            # v23.6: kolom tipis di TEPI tabel yang sel-selnya sendiri KOSONG (tanpa teks & warna) — baris header sedikit lebih lebar dari badan
+            # tabel (garis kanan header 5 pt di luar garis kanan badan). Sel kosong itu dibuang (colspan 0 → dihapus di table_block_from_grid),
+            # sel lebar di atasnya dipersempit. Dulu kolom ini membuat jumlah kolom beda dengan potongan halaman berikutnya (tak tergabung).
+            hit = next((e for e in (n - 1, 0) if widths[e] <= lim and (own := [c for c in cells if c.colspan > 0 and c.c <= e < c.c + c.colspan])
+                        and any(c.colspan == 1 for c in own) and all(c.colspan >= 2 or (not c.text and not c.fill) for c in own)), None)
+            if hit is None: break
+            for c in cells:
+                if c.colspan <= 0: continue
+                if c.c == hit and c.colspan == 1: c.colspan = 0; continue
+                if c.c <= hit < c.c + c.colspan: c.colspan -= 1
+                if hit == 0 and c.c > 0: c.c -= 1
+            del xs[n if hit == n - 1 else 0]; n_done += 1
+            continue
         use = lambda e: sum(1 for c in cells if c.c == e or c.c + c.colspan == e)
         drop = k if use(k) < use(k + 1) else k + 1
         drop = min(max(drop, 1), n - 1)
@@ -994,6 +1395,9 @@ def table_block_from_grid(ctx: PageCtx, grid, tbbox, fills=None) -> Block:
         cells.append(Cell(s["r"], s["c"], s["rowspan"], s["colspan"], cell_text(ws), fill=fl))
         for w in ws: w["used"] = True
     xs, n_sl = _collapse_sliver_cols(cells, xs)
+    if any(c.colspan <= 0 for c in cells):                                        # v23.6: sel kolom tepi kosong yang dibuang
+        keep = [k for k, c in enumerate(cells) if c.colspan > 0]
+        cells = [cells[k] for k in keep]; specs = [specs[k] for k in keep]; buckets = [buckets[k] for k in keep]
     if n_sl:
         n_cols = len(xs) - 1; warns = list(warns) + [f"{n_sl} kolom tipis (garis vertikal tidak segaris antar baris) dilebur"]
         ctx.debug.append(f"tabel @{[round(v) for v in tbbox]}: {n_sl} kolom tipis dilebur → {n_cols} kolom")
@@ -1381,24 +1785,158 @@ def detect_rule_tables(ctx: PageCtx, hedges: List[dict], areas, carry: Optional[
     return blocks, new_areas
 
 
+def _split_page_frame(ctx: PageCtx, comps: List[List[dict]]) -> List[List[dict]]:
+    """v23.5: bingkai halaman (4 garis panjang di tepi halaman) yang bersinggungan dengan tabel di dalamnya (mis. tabel menempel di dasar bingkai)
+    terbaca sebagai SATU grid → seluruh teks halaman masuk satu sel. Bingkai dipisahkan bila garis tabel di dalamnya tidak menyentuh sisi kiri/
+    kanan bingkai (tabel lebar yang tepinya sendiri dekat tepi halaman tidak terpengaruh: garis barisnya menyentuh garis tepinya)."""
+    W, H = ctx.W, ctx.H; out = []
+    for comp in comps:
+        fh = [e for e in comp if e["o"] == "h" and e["b"] - e["a"] >= 0.8 * W and (e["pos"] < 0.12 * H or e["pos"] > 0.88 * H)]
+        fv = [e for e in comp if e["o"] == "v" and e["b"] - e["a"] >= 0.7 * H and (e["pos"] < 0.12 * W or e["pos"] > 0.88 * W)]
+        fr = fh + fv; rest = [e for e in comp if not any(e is f for f in fr)]
+        if len(fh) != 2 or len(fv) != 2 or len(rest) < 4: out.append(comp); continue
+        L, R = min(e["pos"] for e in fv), max(e["pos"] for e in fv); T = min(e["pos"] for e in fh)
+        inset = all(e["a"] >= L + 5 and e["b"] <= R - 5 for e in rest if e["o"] == "h") and all(L + 5 <= e["pos"] <= R - 5 and e["a"] >= T + 5 for e in rest if e["o"] == "v")
+        if not inset: out.append(comp); continue
+        ctx.debug.append(f"bingkai halaman dipisahkan dari {len(rest)} garis tabel di dalamnya")
+        out.append(fr); out += edge_components(rest)
+    return out
+
+
+def _close_open_grid(ctx: PageCtx, comp: List[dict], g):
+    """v23.5: garis vertikal tabel memanjang melewati garis horizontal teratas/terbawah dan di sana ada teks = baris pertama/terakhir TANPA garis
+    tepi (mis. baris yang terpotong pergantian halaman: garis atasnya ada di halaman sebelumnya). Garis tepi maya di ujung garis vertikal → baris
+    itu menjadi baris grid dengan dinding kolom (dan warna sel) yang benar, bukan teks lepas yang memutus penggabungan lintas halaman."""
+    xs, ys, specs, warns, hints = g; extra = []
+    for key, y_edge in (("v_top", ys[0]), ("v_bot", ys[-1])):
+        y = hints.get(key)
+        if y is None: continue
+        lo, hi = (y, y_edge) if key == "v_top" else (y_edge, y)
+        if hi - lo < 6 or hi - lo > 0.25 * ctx.H: continue
+        if not words_in_box(ctx.words, (xs[0], lo, xs[-1], hi), slack=0.5, unused_only=True): continue
+        extra.append({"o": "h", "pos": float(y), "a": float(xs[0]), "b": float(xs[-1])})
+    if not extra: return g
+    g2 = grid_from_edges(comp + extra)
+    if g2 is None or len(g2[0]) != len(xs) or len(g2[1]) != len(ys) + len(extra): return g
+    ctx.debug.append(f"tabel @{[round(xs[0]), round(ys[0]), round(xs[-1]), round(ys[-1])]}: {len(extra)} baris tepi tanpa garis (garis vertikal memanjang) masuk grid")
+    return g2
+
+
+def _side_cover(comp: List[dict], tb) -> Tuple[float, float, float, float]:
+    """Bagian sisi atas, bawah, kiri, kanan kotak `tb` yang tertutup garis komponen (0..1)."""
+    def cov(segs, a, b):
+        tot, cur = 0.0, None
+        for s0, s1 in sorted((max(s0, a), min(s1, b)) for s0, s1 in segs if min(s1, b) > max(s0, a)):
+            if cur is None or s0 > cur[1]:
+                if cur: tot += cur[1] - cur[0]
+                cur = [s0, s1]
+            else: cur[1] = max(cur[1], s1)
+        if cur: tot += cur[1] - cur[0]
+        return tot / max(1e-6, b - a)
+    hs = [(e["pos"], e["a"], e["b"]) for e in comp if e["o"] == "h"]; vs = [(e["pos"], e["a"], e["b"]) for e in comp if e["o"] == "v"]
+    return (cov([(a, b) for p, a, b in hs if abs(p - tb[1]) <= 2], tb[0], tb[2]), cov([(a, b) for p, a, b in hs if abs(p - tb[3]) <= 2], tb[0], tb[2]),
+            cov([(a, b) for p, a, b in vs if abs(p - tb[0]) <= 2], tb[1], tb[3]), cov([(a, b) for p, a, b in vs if abs(p - tb[2]) <= 2], tb[1], tb[3]))
+
+
+def _open_piece_grid(ctx: PageCtx, comp: List[dict]):
+    """v23.7: potongan tabel LANJUTAN di atas/bawah halaman yang hanya punya garis vertikal (>= 3, sepanjang pita yang sama) dan paling banyak satu
+    garis horizontal di tepinya (garis tepi lainnya ada di halaman sebelah) → garis tepi maya, satu baris grid. Dulu baris ini jatuh
+    menjadi paragraf dan tabel lintas halaman tidak tergabung."""
+    vs = [e for e in comp if e["o"] == "v"]; hs = [e for e in comp if e["o"] == "h"]
+    xs = _cluster1d([e["pos"] for e in vs], 2.0)
+    if len(xs) < 3: return None
+    top = float(np.median([e["a"] for e in vs])); bot = float(np.median([e["b"] for e in vs]))
+    if bot - top < 8 or any(abs(e["a"] - top) > 4 or abs(e["b"] - bot) > 4 for e in vs): return None
+    if not (top < 0.2 * ctx.H or bot > 0.8 * ctx.H): return None
+    if any(not (abs(e["pos"] - top) <= 3 or abs(e["pos"] - bot) <= 3) for e in hs): return None
+    x0, x1 = min(xs), max(xs)
+    if not words_in_box(ctx.words, (x0, top, x1, bot), slack=0.5, unused_only=True): return None
+    extra = [{"o": "h", "pos": y, "a": x0, "b": x1} for y in (top, bot) if not any(abs(e["pos"] - y) <= 3 for e in hs)]
+    g = grid_from_edges(comp + extra)
+    if g is not None: ctx.debug.append(f"potongan tabel lanjutan @{[round(x0), round(top), round(x1), round(bot)]}: {len(extra)} garis tepi maya")
+    return g
+
+
+def _left_text_column(ctx: PageCtx, g):
+    """v23.7: kisi JADWAL bergaris tanpa teks (hanya kolom bulan, >= 6 kolom sempit) dengan teks kegiatan di kirinya yang tidak bergaris
+    (No | Aktivitas | PIC tanpa garis) → teks itu menjadi kolom pertama tabel (satu sel per baris). Dulu kisi kosong ditolak dan bar
+    berwarnanya terbaca sebagai tanda tangan."""
+    xs, ys, specs, warns, hints = g
+    n_r, n_c = len(ys) - 1, len(xs) - 1
+    if n_r < 2 or n_c < 6 or max(xs[k + 1] - xs[k] for k in range(n_c)) > 45: return None
+    ws = [w for w in ctx.words if not w["used"] and w["x1"] <= xs[0] + 1 and ys[0] - 1 <= (w["top"] + w["bottom"]) / 2 <= ys[-1] + 1]
+    if not ws: return None
+    rows = {bisect.bisect_right(ys, (w["top"] + w["bottom"]) / 2) - 1 for w in ws}
+    if len({r for r in rows if 0 <= r < n_r}) < 0.6 * n_r: return None
+    lx = min(w["x0"] for w in ws) - 2
+    sp = [{"r": r, "c": 0, "rowspan": 1, "colspan": 1, "box": (lx, ys[r], xs[0], ys[r + 1])} for r in range(n_r)]
+    sp += [{**s, "c": s["c"] + 1} for s in specs]
+    return ([lx] + list(xs), ys, sp, list(warns) + ["kolom teks di kiri kisi jadwal (tanpa garis) ditambahkan"], hints)
+
+
+def _outside_index_col(ctx: PageCtx, blk: Block) -> bool:
+    """v23.6: kolom NOMOR URUT di luar garis kiri tabel bergaris (angka 1, 2, 3 … tanpa garis kolom, satu per baris) → kolom pertama tabel.
+    Syarat: semua kata tak terpakai di pita kiri (<= 40 pt dari tepi) adalah angka, satu per baris, deret naik berurutan, mengisi >= 3 baris
+    dan >= 60% baris; potongan tabel di atas halaman (lanjutan) boleh lebih pendek bila setiap barisnya bernomor dan nomornya > 1.
+    Dulu angka-angka itu menjadi paragraf "1", "2", … di antara potongan tabel dan memutus penggabungan lintas halaman."""
+    ys = blk.meta.get("_row_edges"); x0 = blk.bbox[0]
+    if not ys or blk.n_cols < 2 or not blk.cells: return False
+    band = [w for w in ctx.words if not w["used"] and w["x1"] <= x0 + 1.5 and w["x0"] >= x0 - 40
+            and blk.bbox[1] - 1 <= (w["top"] + w["bottom"]) / 2 <= blk.bbox[3] + 1]
+    if not band or any(not re.fullmatch(r"\d{1,3}\.?", w["text"]) for w in band): return False
+    rows: Dict[int, dict] = {}
+    for w in band:
+        r = bisect.bisect_right(ys, (w["top"] + w["bottom"]) / 2) - 1
+        if r < 0 or r >= blk.n_rows or r in rows: return False
+        rows[r] = w
+    nums = [int(rows[r]["text"].rstrip(".")) for r in sorted(rows)]
+    if any(b != a + 1 for a, b in zip(nums, nums[1:])): return False
+    if not ((len(rows) >= 3 and len(rows) >= 0.6 * blk.n_rows) or (len(rows) == blk.n_rows and nums[0] > 1 and blk.bbox[1] < 0.25 * ctx.H)):
+        return False
+    nx0 = min(w["x0"] for w in band) - 2
+    for c in blk.cells: c.c += 1
+    for r in range(blk.n_rows):
+        w = rows.get(r)
+        if any(c.r < r < c.r + c.rowspan for c in blk.cells if c.c == 1): continue   # baris lanjutan sel merged: sel nomor ikut sel di atasnya
+        span = next((c.rowspan for c in blk.cells if c.c == 1 and c.r == r), 1)
+        blk.cells.append(Cell(r, 0, span, 1, w["text"].rstrip(".") if w else "", header=r < (blk.header_rows or 0)))
+        if w: w["used"] = True
+    blk.cells.sort(key=lambda c: (c.r, c.c)); blk.n_cols += 1
+    blk.col_edges = [nx0] + list(blk.col_edges or [])
+    blk.bbox = (nx0,) + tuple(blk.bbox[1:]); blk.parts = [{"page": blk.page, "bbox": blk.bbox}]
+    blk.meta["_has_index"] = True
+    blk.meta.setdefault("warnings", []).append("kolom nomor di luar garis kiri tabel ditambahkan sebagai kolom pertama")
+    return True
+
+
 def detect_tables(ctx: PageCtx, fills, carry: Optional[Block] = None) -> Tuple[List[Block], List[tuple], List[str]]:
     """Return (blok tabel/textbox, bbox area tabel untuk dikecualikan dari figure, catatan penolakan)."""
     blocks, areas, notes = [], [], []; dbg = ctx.debug.append
-    comps = edge_components(collect_edges(ctx.page))
+    comps = _split_page_frame(ctx, edge_components(collect_edges(ctx.page)))
     cands, free_h = [], []
     for comp in comps:
         nh = sum(e["o"] == "h" for e in comp); nv = len(comp) - nh
         g = grid_from_edges(comp) if (nh >= 2 and nv >= 2) else None
+        if g is None and nv >= 3 and nh <= 1: g = _open_piece_grid(ctx, comp)    # v23.7: potongan tabel lanjutan (hanya garis vertikal)
         if g is None: free_h += [e for e in comp if e["o"] == "h"]; continue
+        g = _close_open_grid(ctx, comp, g)
         tb = (g[0][0], g[1][0], g[0][-1], g[1][-1])
         if bb_w(tb) < 20 or bb_h(tb) < 10: continue
-        cands.append((tb, g))
+        cands.append((tb, g, comp))
     curves = [c for c in ctx.page.curves if not _rect_like(c)]                  # path persegi = fill, bukan kurva grafik
     diag = [o for o in list(ctx.page.lines) + curves                             # coretan miring (penutup tanda tangan / paraf), v22.5
             if abs(o["x1"] - o["x0"]) > 3 and abs(o["bottom"] - o["top"]) > 3 and not _paint_hidden(o, [])]
-    for tb, g in sorted(cands, key=lambda c: (len(c[1][2]) == 1, bb_area(c[0]))):     # tabel (>=2 sel) dulu, bingkai (1 sel) belakangan
+    dashed = [o for o in list(ctx.page.rects) + list(ctx.page.lines) + list(ctx.page.curves)   # v23.6: garis putus-putus (kotak bagan alir)
+              if o.get("stroke", True) and isinstance(o.get("dash"), (tuple, list)) and o["dash"] and o["dash"][0]]
+    for tb, g, comp in sorted(cands, key=lambda c: (len(c[1][2]) == 1, bb_area(c[0]))):     # tabel (>=2 sel) dulu, bingkai (1 sel) belakangan
         xs, ys, specs, _w, _hints = g; tag = f"@{[round(v) for v in tb]} {len(ys) - 1}x{len(xs) - 1}"
         inside = words_in_box(ctx.words, tb, slack=1.0, unused_only=True)
+        if not inside and len(specs) > 1:                                       # v23.7: kisi jadwal tanpa teks + teks kegiatan di kirinya
+            g2 = _left_text_column(ctx, g)
+            if g2 is not None:
+                g = g2; xs, ys, specs, _w, _hints = g; tb = (xs[0], ys[0], xs[-1], ys[-1])
+                inside = words_in_box(ctx.words, tb, slack=1.0, unused_only=True)
+                dbg(f"kandidat {tag}: kisi tanpa teks + kolom teks di kirinya → {len(ys) - 1}x{len(xs) - 1}")
         if not inside:
             if len(specs) > 1: notes.append(f"tabel kosong ditolak {tag}")
             dbg(f"kandidat {tag}: kosong → ditolak"); continue
@@ -1411,6 +1949,19 @@ def detect_tables(ctx: PageCtx, fills, carry: Optional[Block] = None) -> Tuple[L
         unaligned = sum(1 for bb, _hx in in_fills if not cell_like(bb))        # batang grafik: kecil dibanding sel pemiliknya
         text_cells = sum(1 for s in specs if any(pt_in(s["box"], (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2) for w in inside))
         texty = len(specs) >= 6 and text_cells / len(specs) >= 0.4              # banyak sel berisi teks = bukti kuat tabel
+        sides = _side_cover(comp, tb)                                           # v23.7: bagan organisasi / WBS (kotak + garis penghubung): sisi
+        merged_n = sum(1 for s in specs if s["rowspan"] > 1 or s["colspan"] > 1)
+        if (len(specs) > 1 and min(sides[0], sides[1]) < 0.5 and min(sides[2], sides[3]) < 0.5 and text_cells < 0.6 * len(specs)   # atas/bawah
+                and merged_n >= 0.3 * len(specs)):                              # kotak diagram tidak sejajar kisi → banyak sel merged (Gantt tidak)
+            notes.append(f"grid ditolak (diagram: sisi terbuka {[round(s, 2) for s in sides]}, sel berteks={text_cells}/{len(specs)}) {tag}")   # DAN
+            dbg(f"kandidat {tag}: mirip diagram (sisi luar tidak tertutup garis) → bukan tabel"); continue                  # kiri/kanan terbuka
+        n_dash = sum(1 for o in dashed if pt_in(tb, (o["x0"] + o["x1"]) / 2, (o["top"] + o["bottom"]) / 2))
+        n_merged = sum(1 for s in specs if s["rowspan"] > 1 or s["colspan"] > 1)
+        if len(specs) > 1 and (n_dash >= 2 or n_curves >= 3) and n_merged >= 0.4 * len(specs) and text_cells <= min(6, 0.5 * len(specs)):
+            # v23.6: BAGAN ALIR — kotak putus-putus / panah melengkung + 'sel' besar yang hampir semuanya merged + sedikit teks. Dulu terbaca tabel,
+            # dan gambar belah ketupat di 'sel'-nya dianggap tanda tangan basah. Teksnya kembali ke alur teks.
+            notes.append(f"grid ditolak (bagan alir: putus-putus={n_dash}, kurva={n_curves}, merged={n_merged}/{len(specs)}, sel berteks={text_cells}) {tag}")
+            dbg(f"kandidat {tag}: mirip bagan alir → bukan tabel"); continue
         chart_like = n_curves >= 3 or (unaligned >= 3 and unaligned >= 0.5 * len(in_fills))
         if ctx.ocr_info is not None and not chart_like and len(in_fills) >= 3 and len(specs) >= 4 and text_cells / len(specs) < 0.25:
             chart_like = True                      # scan: batang grafik berbingkai membentuk 'grid' yang hampir tanpa teks (kurva tidak tersedia pada hasil scan)
@@ -1449,6 +2000,9 @@ def detect_tables(ctx: PageCtx, fills, carry: Optional[Block] = None) -> Tuple[L
         dbg(f"kandidat {tag}: bingkai 1 sel → {'tabel di dalam bingkai' if got_table else 'textbox/teks'}")
     rb, ra = detect_rule_tables(ctx, free_h, areas, carry)    # tabel hanya bergaris horizontal
     blocks, areas = blocks + rb, areas + ra
+    for blk in list(blocks):                                  # v23.6: kolom nomor urut di luar garis kiri tabel
+        if blk.type == "table" and blk.meta.get("method") == "ruled" and _outside_index_col(ctx, blk):
+            areas.append(blk.bbox); dbg(f"tabel {[round(v) for v in blk.bbox]}: kolom nomor di luar garis ditambahkan")
     for blk in list(blocks):                                  # header / baris tanpa garis tepat di atas-bawah tabel bergaris
         if blk.type == "table" and blk.meta.get("method") in ("ruled", "rules_whitespace"):
             g = extend_table(ctx, blk)
@@ -1473,15 +2027,107 @@ def _col_structure(words: List[dict], bounds: List[float]):
     return set(cols), crosses, all(g >= max(4.5, 1.8 * sp) for g in trans)
 
 
+def _merge_staggered_lines(lines: List[dict]) -> List[dict]:
+    """v23.6: baris yang saling TUMPANG-TINDIH vertikal (>= 25% tinggi) — header bertingkat yang dipusatkan vertikal per sel ("Tahap" / "Belum Tahap" /
+    "No Kabupaten/Kota Implementasi Operasional" / "Merencanakan Perencanaan" / "Pembangunan") — digabung menjadi satu PITA (_band) = satu
+    baris tabel. Baris teks biasa tidak pernah tumpang-tindih."""
+    out: List[dict] = []
+    for l in sorted(lines, key=lambda l: l["top"]):
+        p = out[-1] if out else None
+        if p is not None and l["top"] > p["top"] + 0.5 and min(p["bottom"], l["bottom"]) - l["top"] >= 0.25 * min(p["h"], l["h"]):
+            ws = sorted(p["words"] + l["words"], key=lambda w: w["x0"])
+            out[-1] = {**p, "words": ws, "top": min(p["top"], l["top"]), "bottom": max(p["bottom"], l["bottom"]), "x0": min(p["x0"], l["x0"]),
+                       "x1": max(p["x1"], l["x1"]), "text": " ".join(w["text"] for w in ws), "_band": True, "_parts": p.get("_parts", [p]) + [l]}
+        else:
+            out.append(l)
+    return out
+
+
+def _rows_from_tab_lines(ctx: PageCtx, lines: List[dict], bounds: List[float], ncol: int, region) -> Optional[Block]:
+    """v23.7: baris perluasan → tabel: baris bertanda `_tab` membuka rekaman baru, baris lanjutan (sel yang terlipat di beberapa kolom) masuk ke
+    rekaman di atasnya. Cadangan bila `whitespace_table` menolak karena sebagian besar baris visual hanya lanjutan."""
+    rows: List[List[dict]] = []
+    srt = sorted(lines, key=lambda l: l["top"])
+    def idx(ln):                                                        # nomor rekaman di kolom pertama ("1", "1.", "a")
+        w = min(ln["words"], key=lambda w: w["x0"])
+        return bisect.bisect_right(bounds, (w["x0"] + w["x1"]) / 2) == 0 and index_key(w["text"]) is not None
+    numbered = bool(srt) and idx(srt[0])                                # tabel bernomor: rekaman baru HANYA dimulai nomor di kolom pertama
+    for ln in srt:
+        if not rows or (idx(ln) if numbered else ln.get("_tab")): rows.append([ln])
+        else: rows[-1].append(ln)
+    if not rows: return None
+    cells: List[Cell] = []
+    for ri, grp in enumerate(rows):
+        bycol: Dict[int, List[dict]] = {}
+        for ln in grp:
+            for w in ln["words"]: bycol.setdefault(bisect.bisect_right(bounds, (w["x0"] + w["x1"]) / 2), []).append(w); w["used"] = True
+        cells += [Cell(ri, k, 1, 1, cell_text(bycol.get(k, []))) for k in range(ncol)]
+    ys = [rows[0][0]["top"] - 1] + [(rows[i][-1]["bottom"] + rows[i + 1][0]["top"]) / 2 for i in range(len(rows) - 1)] + [rows[-1][-1]["bottom"] + 1]
+    return Block("table", ctx.pno, tuple(region), cells=cells, n_rows=len(rows), n_cols=ncol, header_rows=0, pages=[ctx.pno],
+                 parts=[{"page": ctx.pno, "bbox": tuple(region)}], col_edges=[region[0]] + list(bounds) + [region[2]],
+                 meta={"source": "native", "tier": 0, "method": "aligned_whitespace", "_row_edges": ys, "header_source": "none", "_W": ctx.W})
+
+
+def _refill_time_cells(ctx: PageCtx, blk: Block) -> None:
+    """v23.7: tabel yang baris label waktunya (M1 … M12, 1 … 12) baru masuk lewat perluasan: sel waktu kosong tanpa warna di bawahnya dibaca
+    warnanya dari TAMPILAN halaman (arsiran yang tidak terbaca sebagai rect), seperti tabel yang header-nya bergaris (bagian 6)."""
+    if ctx.ocr_info is not None or not blk.col_edges or not blk.cells: return
+    ys = blk.meta.get("_row_edges"); xs = blk.col_edges
+    if not ys or len(ys) != blk.n_rows + 1 or len(xs) != blk.n_cols + 1: return
+    rows: Dict[int, List[int]] = {}
+    for c in blk.cells:
+        if c.colspan == 1 and _time_key(c.text) is not None: rows.setdefault(c.r, []).append(c.c)
+    lab = next((r for r in sorted(rows) if len(rows[r]) >= 3), None)
+    if lab is None or lab > 4: return
+    a, b = min(rows[lab]), max(rows[lab]) + 1; n = 0
+    for c in blk.cells:
+        if c.r > lab and a <= c.c and c.c + c.colspan <= b and not c.text and c.fill is None:
+            c.fill = _render_cell_fill(ctx, (xs[c.c], ys[c.r], xs[c.c + c.colspan], ys[c.r + c.rowspan])); n += bool(c.fill)
+    if n: ctx.debug.append(f"tabel @{[round(v) for v in blk.bbox]}: {n} sel waktu berwarna dibaca dari tampilan halaman (sesudah perluasan)")
+
+
+def _band_has_time_row(ln: dict) -> bool:
+    """v23.7: pita header yang salah satu barisnya deret label waktu (M1 … M12) TIDAK dilebur satu baris (baris tahun / label tetap terpisah)."""
+    return any(sum(_time_label(w["text"]) is not None for w in p["words"]) >= 3 for p in ln.get("_parts") or [])
+
+
+def _fill_bands(ctx: PageCtx, bbox) -> List[tuple]:
+    """v23.7: bidang berwarna (bukan putih) selebar tabel tepat di atas/bawahnya (pita header tanpa garis, baris kelompok berwarna) → [(atas, bawah)]."""
+    W = bbox[2] - bbox[0]; out = []
+    for r in getattr(ctx.page, "rects", []) or []:
+        if not r.get("fill"): continue
+        hx = to_hex(r.get("non_stroking_color"))
+        if not hx or is_white(hx): continue
+        if (r["x1"] - r["x0"] >= 0.85 * W and r["x0"] <= bbox[0] + 0.1 * W and r["x1"] >= bbox[2] - 0.1 * W and 6 <= r["bottom"] - r["top"] <= 80
+                and (bbox[1] - 120 <= r["bottom"] <= bbox[1] + 2 or bbox[3] - 2 <= r["top"] <= bbox[3] + 120)):
+            out.append((float(r["top"]), float(r["bottom"])))
+    return out
+
+
+def _band_row(ctx: PageCtx, ln: dict, bounds: List[float], ncol: int, region) -> Optional[Block]:
+    """v23.6: satu pita baris bertingkat (`_merge_staggered_lines`) → tabel 1 baris; teks tiap kolom diurutkan atas-bawah, kiri-kanan."""
+    cols: Dict[int, List[dict]] = {}
+    for w in ln["words"]: cols.setdefault(bisect.bisect_right(bounds, (w["x0"] + w["x1"]) / 2), []).append(w)
+    if len(cols) < 2: return None
+    bold = sum(w["bold"] for w in ln["words"]) >= 0.8 * len(ln["words"])
+    cells = [Cell(0, k, 1, 1, clean(" ".join(w["text"] for w in sorted(cols.get(k, []), key=lambda w: (round(w["top"]), w["x0"])))), header=bold)
+             for k in range(ncol)]
+    for w in ln["words"]: w["used"] = True
+    return Block("table", ctx.pno, tuple(region), cells=cells, n_rows=1, n_cols=ncol, header_rows=1 if bold else 0, pages=[ctx.pno],
+                 parts=[{"page": ctx.pno, "bbox": tuple(region)}], col_edges=[region[0]] + list(bounds) + [region[2]],
+                 meta={"source": "native", "tier": 0, "method": "aligned_whitespace", "_row_edges": [region[1], region[3]],
+                       "header_source": "font_or_fill" if bold else "none", "_W": ctx.W})
+
+
 def _aligned_lines(ctx: PageCtx, bounds: List[float], ncol: int, bbox, direction: str, first_gap: Optional[float] = None,
-                   trace: Optional[list] = None, zone: Optional[float] = None, leading_wrap: bool = False) -> List[dict]:
+                   trace: Optional[list] = None, zone: Optional[float] = None, leading_wrap: bool = False, bands=None) -> List[dict]:
     """Baris tak terpakai yang sejajar dengan kolom `bounds`. Batas kolom sudah DIKETAHUI, jadi baris diklasifikasi per kata:
     kolom yang terisi = kolom tempat titik tengah kata jatuh; 'melintasi' = ada SATU kata yang membentang menembus batas kolom.
     (Segmen berbasis jarak kosong gagal bila teks dua kolom berdempetan, mis. sel yang penuh + padding kecil.)"""
     H = ctx.H; tr = (lambda m: trace.append(m)) if trace is not None else (lambda m: None)
     pool = [w for w in ctx.words if not w["used"] and 0.045 * H <= (w["top"] + w["bottom"]) / 2 <= 0.955 * H
             and bbox[0] - 4 <= (w["x0"] + w["x1"]) / 2 <= bbox[2] + 4]
-    lines = words_to_lines(pool)
+    lines = _merge_staggered_lines(words_to_lines(pool))                         # v23.6: header bertingkat = satu pita
     if not lines: tr(f"{direction}: tidak ada baris tak terpakai di sekitar tabel"); return []
     seq = [l for l in lines if l["top"] >= bbox[3] - 1] if direction == "down" else [l for l in reversed(lines) if l["bottom"] <= bbox[1] + 1]
     min_cols = max(2, math.ceil(0.5 * ncol)); out: List[dict] = []; edge = bbox[3] if direction == "down" else bbox[1]
@@ -1489,13 +2135,16 @@ def _aligned_lines(ctx: PageCtx, bounds: List[float], ncol: int, bbox, direction
         gap = (ln["top"] - edge) if direction == "down" else (edge - ln["bottom"])
         # zona = rentang garis vertikal tabel yang memanjang melewati garis horizontal terluar: baris di dalamnya pasti bagian tabel
         in_zone = zone is not None and ((ln["bottom"] >= zone - 2) if direction == "up" else (ln["top"] <= zone + 2))
+        if bands and any(b0 - 1 <= (ln["top"] + ln["bottom"]) / 2 <= b1 + 1 for b0, b1 in bands): in_zone = True   # v23.7: pita berwarna selebar tabel
         lim = CFG["align_gap"] * ln["h"]
         if not out: lim = first_gap if first_gap is not None else max(lim, 40.0)        # baris terdekat: boleh agak jauh (padding sel)
         if gap > lim and not in_zone: tr(f"{direction}: berhenti — jarak {gap:.0f}pt > batas {lim:.0f}pt"); break
         cols, crosses, gaps_ok = _col_structure(ln["words"], bounds)
-        if crosses: tr(f"{direction}: berhenti — ada kata yang melintasi batas kolom"); break
+        if crosses and not in_zone: tr(f"{direction}: berhenti — ada kata yang melintasi batas kolom"); break   # v23.7: di pita/zona tabel
+        # judul yang melebar beberapa kolom ("2027" di atas M1–M12) wajar
         if len(cols) >= (1 if in_zone else min_cols) and (gaps_ok or in_zone) and (len(cols) >= 2 or in_zone): ln["_tab"] = True
-        elif len(cols) == 1 and (gap <= 0.9 * ln["h"] or not out): ln["_tab"] = False                  # lanjutan (wrap) 1 kolom
+        elif (len(cols) == 1 or (out and len(cols) < min_cols)) and (gap <= 0.9 * ln["h"] or not out): ln["_tab"] = False   # lanjutan (wrap) sel;
+        # v23.7: baris lanjutan rapat di beberapa kolom sekaligus (sel tabel risiko tanpa garis badan) juga lanjutan, bukan akhir tabel
         else:
             tr(f"{direction}: berhenti — " + (f"hanya {len(cols)} kolom terisi (perlu >= {min_cols})" if len(cols) < min_cols
                                               else "celah di batas kolom sama dengan spasi antar-kata (tampak seperti paragraf)")); break
@@ -1540,6 +2189,40 @@ def _stack(main: Block, ext: Block, where: str):
     main.meta["extended"] = main.meta.get("extended", "") + f"{where}:{k} "
 
 
+def _section_heading_line(text: str) -> bool:
+    """v23.5: baris = judul bagian TOR bernomor ("5 Penerima Manfaat", "D. Kurun Waktu Pencapaian Keluaran") → bukan baris tabel."""
+    kn, ck = globals().get("_ol_known"), globals().get("_ck_label_key")
+    if kn is None: return False
+    t = clean(text)
+    for rx in (globals().get("_OL_NUM_RE"), globals().get("_OL_BARE_RE")):
+        m = rx.match(t) if rx is not None else None
+        if m:
+            rest = m.group("rest").strip().rstrip(":").strip()
+            if len(rest.split()) <= 8 and kn(rest) and not (ck and ck(rest)): return True
+    return False
+
+
+def _cut_at_heading(lines: List[dict], direction: str) -> List[dict]:
+    """Potong baris perluasan di judul bagian bernomor (ke bawah: sebelum judul; ke atas: sesudah judul terdekat tabel)."""
+    hd = [k for k, l in enumerate(lines) if _section_heading_line(l["text"])]
+    if not hd: return lines
+    out = lines[:hd[0]] if direction == "down" else lines[hd[-1] + 1:]
+    return out if any(l.get("_tab") for l in out) else []
+
+
+def _kv_identity_lines(lines: List[dict]) -> int:
+    """v23.5: jumlah baris 'Label : nilai' yang labelnya label identitas TOR (Kementerian/Lembaga, Program, Kegiatan, …). Formulir identitas tanpa
+    garis tepat di bawah/atas tabel bergaris (mis. tabel centang "Prioritas Program | : | …" TOR 2027) BUKAN baris tabel itu walau kolomnya
+    kebetulan sejajar — diserahkan ke formulir label:nilai (bagian 11)."""
+    key = globals().get("_ck_label_key")
+    if key is None: return 0
+    n = 0
+    for ln in lines:
+        sp = _kv_split(ln)
+        if sp and sp[0] and key(" ".join(w["text"] for w in sp[0])) is not None: n += 1
+    return n
+
+
 def extend_table(ctx: PageCtx, blk: Block) -> Optional[tuple]:
     """Perluas tabel bergaris ke baris tanpa garis yang sejajar kolom di atas / bawahnya. Return bbox area baru (untuk pengecualian figure)."""
     if blk.n_cols < 3 or not blk.col_edges: return None
@@ -1547,14 +2230,22 @@ def extend_table(ctx: PageCtx, blk: Block) -> Optional[tuple]:
     for direction in ("up", "down"):
         trace: list = []
         lines = _aligned_lines(ctx, bounds, blk.n_cols, blk.bbox, direction, trace=trace,
-                               zone=blk.meta.get("_v_top" if direction == "up" else "_v_bot"))
+                               zone=blk.meta.get("_v_top" if direction == "up" else "_v_bot"), bands=_fill_bands(ctx, blk.bbox))
         ctx.debug.extend("  perluasan " + m for m in trace)
+        lines = _cut_at_heading(lines, direction)                            # v23.5: judul bagian bernomor bukan baris tabel
         if not lines: continue
+        if _kv_identity_lines(lines) >= 2:
+            ctx.debug.append(f"  perluasan {direction}: dibatalkan — baris formulir identitas 'label : nilai' (bagian 11)"); continue
         ws = [w for l in lines for w in l["words"]]
         region = (blk.bbox[0], min(l["top"] for l in lines), blk.bbox[2], max(l["bottom"] for l in lines))
-        ext = whitespace_table(ctx, ws, region, fixed_bounds=bounds, min_rows=1, method="aligned_whitespace")
+        if len(lines) == 1 and lines[0].get("_band") and not _band_has_time_row(lines[0]): ext = _band_row(ctx, lines[0], bounds, blk.n_cols, region)
+        else: ext = whitespace_table(ctx, ws, region, fixed_bounds=bounds, min_rows=1, method="aligned_whitespace")
+        if any(not l.get("_tab") for l in lines) and (ext is None or direction == "down"):   # v23.7: baris lanjutan sel (tabel risiko tanpa
+            ext2 = _rows_from_tab_lines(ctx, lines, bounds, blk.n_cols, region)   # garis badan): satu rekaman per baris bertanda `_tab`
+            if ext is None or (ext2 is not None and ext2.n_rows < ext.n_rows): ext = ext2
         if ext is None or ext.n_cols != blk.n_cols: continue
         _stack(blk, ext, direction); grown = blk.bbox
+        _refill_time_cells(ctx, blk)                                         # v23.7: header jadwal baru masuk → arsiran sel bulan dibaca
     return grown
 
 
@@ -1563,6 +2254,7 @@ def continuation_table(ctx: PageCtx, carry: Block) -> Optional[Block]:
     if carry.n_cols < 3 or not carry.col_edges: return None
     xs = carry.col_edges; bounds = xs[1:-1]; H = ctx.H
     lines = _aligned_lines(ctx, bounds, carry.n_cols, (xs[0], 0.045 * H, xs[-1], 0.045 * H), "down", first_gap=0.2 * H, leading_wrap=True)
+    lines = _cut_at_heading(lines, "down")                                      # v23.5
     if sum(l["_tab"] for l in lines) < 2: return None
     ws = [w for l in lines for w in l["words"]]
     region = (xs[0], min(l["top"] for l in lines), xs[-1], max(l["bottom"] for l in lines))
@@ -2168,12 +2860,12 @@ def mask_score(f: dict, stats: Optional[dict]) -> Tuple[float, List[str], bool]:
     return min(1.0, max(s_ms, i_ms) + (0.1 if ach else 0.0)), list(dict.fromkeys(s_ev + i_ev)), (s_key or i_key)
 
 
-def signature_context(lines: List[dict], bbox) -> dict:
+def signature_context(lines: List[dict], bbox, keep_covered: bool = False) -> dict:
     """Konteks teks tanda tangan dari SEMUA kata halaman (termasuk yang ada di sel tabel). `bbox` = badan tanda tangan / mask (bukan kotak yang
     digelembungkan goresan). Baris yang titik tengahnya DI DALAM badan dianggap tertutup dan TIDAK dipakai — teks yang sengaja disembunyikan mask
     tidak boleh bocor ke `signer`."""
     x0, tp, x1, bt = bbox; pad = 70
-    lines = [l for l in lines if not (tp + 2 < (l["top"] + l["bottom"]) / 2 < bt - 2 and min(l["x1"], x1) - max(l["x0"], x0) > 0)]
+    if not keep_covered: lines = [l for l in lines if not (tp + 2 < (l["top"] + l["bottom"]) / 2 < bt - 2 and min(l["x1"], x1) - max(l["x0"], x0) > 0)]
     ov = lambda l: min(l["x1"], x1 + pad) - max(l["x0"], x0 - pad) > 0
     cy = lambda l: (l["top"] + l["bottom"]) / 2
     tol = 8.0
@@ -2191,12 +2883,13 @@ def signature_context(lines: List[dict], bbox) -> dict:
         v = nip_value(nip_any["text"])
         if v: signer["nip"] = v
     name_line = None
-    if nip_l:
+    nip_ref = nip_l or (nip_any if nip_any is not None and NIP_LINE_RE.match(nip_any["text"]) else None)   # NIP tersamar juga penanda baris nama
+    if nip_ref:
         sc += 0.35; ev.append("nip_di_bawah")
-        prev = [l for l in below if l["top"] < nip_l["top"] - 1 and not TTE_RE.search(l["text"])]
+        prev = [l for l in below if l["top"] < nip_ref["top"] - 1 and not TTE_RE.search(l["text"])]
         if prev: signer["name"] = clean(prev[-1]["text"]); sc += 0.1; ev.append("nama_di_bawah"); name_line = prev[-1]
     elif lab and below and len(below[0]["text"]) <= 60 and below[0]["text"][:1].isupper() and not TTE_RE.search(below[0]["text"]) \
-            and not NIP_ANY_RE.match(below[0]["text"]) and not SIG_LABEL_RE.search(below[0]["text"]) and not place_line(below[0]["text"]):
+            and not NIP_LINE_RE.match(below[0]["text"]) and not SIG_LABEL_RE.search(below[0]["text"]) and not place_line(below[0]["text"]):
         signer["name"] = clean(below[0]["text"]); sc += 0.1; ev.append("nama_di_bawah"); name_line = below[0]
     dp = next((l for l in above if DATEPLACE_RE.match(l["text"]) or place_line(l["text"])), None)
     if dp: sc += 0.1; ev.append("tanggal_tempat_di_atas")
@@ -2204,13 +2897,22 @@ def signature_context(lines: List[dict], bbox) -> dict:
     title = next((l for l in above if l is not dp and not DATEPLACE_RE.match(l["text"]) and not place_line(l["text"]) and not TTE_RE.search(l["text"])
                   and len(l["text"]) <= 70 and tp - l["bottom"] <= 45), None)
     def name_like(l):                                      # tebal ATAU hampir semua huruf kapital (nama resmi); bukan kalimat TTE; pendek
+        if re.match(r"\s*[:：]", l["text"]): return False                 # v23.5: potongan baris formulir ": [MASKED DATA]" bukan nama
+        km = kv_match(l["text"]); ck = globals().get("_ck_label_key")
+        if km and ck and ck(km.group("k")): return False                     # baris identitas "Kementerian/Lembaga : …" bukan nama
         lt = [ch for ch in l["text"] if ch.isalpha()]
         return ((bool(l.get("bold")) or (len(lt) >= 6 and sum(ch.isupper() for ch in lt) / len(lt) >= 0.85))
                 and not TTE_RE.search(l["text"]) and len(l["text"]) <= 70 and l["top"] - bt <= 60)
-    nb = next((l for l in below[:3] if name_like(l) and not NIP_ANY_RE.match(l["text"])), None)                                # 3 kandidat: teks asli yang tersisa di bawah mask tak menghalangi
+    nb = next((l for l in below[:3] if name_like(l) and not NIP_LINE_RE.match(l["text"])), None)                                # 3 kandidat: teks asli yang tersisa di bawah mask tak menghalangi
     name_bold = nb is not None
     cues = {"tanggal": bool(dp), "judul": bool(title), "nama_tebal_atau_kapital": bool(name_bold), "nip": bool(nip_l), "label": bool(lab)}
-    slot = 0.15 * bool(dp) + 0.2 * bool(title) + 0.25 * bool(name_bold or nip_l)
+    # v23.4: petunjuk KUAT blok penanda tangan = baris NIP (angka/tersamar), label penanda tangan (Mengetahui, PPK, Penanggung Jawab, …),
+    # atau baris "Kota, tanggal". Gambar/diagram/kotak di badan dokumen sering punya "judul" & "nama tebal" di dekatnya tetapi tidak punya ini.
+    strong = bool(nip_any) or bool(lab and SIG_LABEL_RE.search(lab["text"])) or bool(dp)
+    slot = 0.15 * bool(dp) + 0.2 * bool(title) + 0.25 * bool(name_bold or nip_ref)
+    if not signer.get("name"):                                       # nama pejabat tersamar DI ATAS tanda tangan (jabatan → nama → ttd → NIP)
+        nm_up = next((l for l in above if PEJABAT_MASK_RE.match(l["text"]) and tp - l["bottom"] <= 60), None)
+        if nm_up is not None: signer["name"] = clean(nm_up["text"]); name_line = nm_up
     if title and not signer.get("role"): signer["role"] = clean(title["text"]).rstrip(",: ")
     if name_bold and not signer.get("name"):
         signer["name"] = clean(nb["text"]); name_line = nb; ev.append("nama_tebal_di_bawah" if nb.get("bold") else "nama_kapital_di_bawah")
@@ -2223,7 +2925,8 @@ def signature_context(lines: List[dict], bbox) -> dict:
     near_dbg = {"atas": [(round(tp - l["bottom"]), bool(l.get("bold"))) for l in above[:2]], "bawah": [(round(l["top"] - bt), bool(l.get("bold"))) for l in below[:3]]}
     used = [l for l in (lab, title if signer.get("role") and title is not None and clean(title["text"]).rstrip(",: ") == signer.get("role") else None, dp, name_line, nip_any) if l is not None]
     boxes = [(l["x0"], l["top"], l["x1"], l["bottom"]) for l in used]     # baris konteks (jabatan, tempat-tanggal, nama, NIP) → ditandai di paragrafnya
-    return {"score": min(1.0, max(sc, 0.9 * slot)), "slot": round(slot, 2), "evidence": ev, "signer": signer, "tte": tte, "cues": cues, "near": near_dbg, "boxes": boxes}
+    return {"score": min(1.0, max(sc, 0.9 * slot)), "slot": round(slot, 2), "evidence": ev, "signer": signer, "tte": tte, "cues": cues, "near": near_dbg,
+            "boxes": boxes, "strong": strong}
 
 
 def classify_signature(ctx: PageCtx, lines: List[dict], bbox, stats: Optional[dict], in_cell: bool) -> dict:
@@ -2240,21 +2943,26 @@ def classify_signature(ctx: PageCtx, lines: List[dict], bbox, stats: Optional[di
                         f"hasil={res.get('kind') or res.get('figure_kind') or 'bukan_ttd'}: {why}")
         return res
     square = not f.get("empty") and 0.75 <= f["w"] / max(1, f["h"]) <= 1.33
-    if square and f.get("qr_finders", 0) >= 3:
+    if f.get("qr_finders", 0) >= 3 and (square or cx["tte"] or cx["strong"]):   # v23.4: QR yang menyatu dgn garis/teks di dekatnya (tak persegi)
         if cx["tte"] or cx["score"] >= 0.3:
             return done({"kind": "electronic_qr", "conf": min(1.0, 0.55 + 0.25 * bool(cx["tte"]) + 0.3 * cx["score"]), "evidence": ["pola_pencari_qr"] + cx["evidence"], "signer": cx["signer"]}, "QR + konteks")
         return done({"kind": None, "figure_kind": "qr_code"}, "QR tanpa konteks tanda tangan")
-    if img_s >= 0.55 and cx["score"] >= 0.3:
+    if img_s >= 0.55 and cx["score"] >= 0.3 and cx["strong"]:
         return done({"kind": "handwritten", "conf": 0.45 * img_s + 0.55 * cx["score"], "evidence": ev, "signer": cx["signer"]}, "mirip tulis tangan + konteks")
     need_slot = 0.35 if ms >= 0.9 else 0.4              # penutup sangat jelas (kotak bertumpuk + garis miring + abu/hitam saja): tanggal + judul di atas sudah cukup
-    if cx["slot"] >= need_slot and mkey and ms >= 0.5 and img_s < 0.55:        # kolom tanda tangan yang di-mask: isi tak bisa dibaca, KEBERADAAN & konteksnya bisa
+    n_pages = len(getattr(getattr(ctx.page, "pdf", None), "pages", None) or []) or None
+    nm, rl = (cx["signer"].get("name") or ""), (cx["signer"].get("role") or "")
+    sig_like = cx["strong"] or (bool(PEJABAT_MASK_RE.match(nm)) and (bool(MASK_OPEN_RE.match(rl) or _ROLE_WORD_RE.search(rl) or SIG_LABEL_RE.search(rl))
+                                                                     or ctx.pno == n_pages))   # v23.4: penutup di badan dokumen (redaksi teks) bukan ttd
+    if (cx["slot"] >= need_slot or (cx["strong"] and cx["score"] >= (0.44 if ms >= 0.9 else 0.6))) and mkey and ms >= 0.5 and img_s < 0.55 and sig_like:        # kolom tanda tangan yang di-mask: isi tak bisa dibaca, KEBERADAAN & konteksnya bisa
         return done({"kind": "masked", "conf": min(1.0, 0.4 * ms + 0.6 * cx["slot"] + 0.05), "evidence": mev + ["layout_blok_tanda_tangan"] + cx["evidence"], "signer": cx["signer"]}, "penutup + tata letak blok")
-    if in_cell and img_s >= 0.6:                         # di dalam sel tanpa label/NIP terbaca: bukti lemah → perlu verifikasi
+    if in_cell and img_s >= 0.6 and (cx["strong"] or cx["score"] >= 0.3):   # di dalam sel tanpa label/NIP terbaca: bukti lemah → perlu verifikasi
         return done({"kind": "handwritten", "conf": 0.45 * img_s, "evidence": ev + ["di_dalam_sel"], "signer": cx["signer"]}, "di dalam sel, bukti lemah")
     why = []
-    if mkey and ms >= 0.5 and cx["slot"] < need_slot: why.append(f"mirip penutup tapi tata letak blok kurang (slot {cx['slot']} < {need_slot}; petunjuk yang ada: {[k for k, v in cx['cues'].items() if v]})")
+    if mkey and ms >= 0.5 and cx["slot"] >= need_slot and not sig_like: why.append("mirip penutup tapi di badan dokumen (tanpa NIP / label / tempat-tanggal / nama pejabat tersamar)")
+    elif mkey and ms >= 0.5 and cx["slot"] < need_slot: why.append(f"mirip penutup tapi tata letak blok kurang (slot {cx['slot']} < {need_slot}; petunjuk yang ada: {[k for k, v in cx['cues'].items() if v]})")
     elif cx["slot"] >= need_slot and not (mkey and ms >= 0.5): why.append(f"tata letak cocok tapi bukti penutup kurang (skor_mask {ms:.2f}, bukti_utama={mkey})")
-    elif img_s >= 0.55: why.append("mirip tulis tangan tapi konteks lemah")
+    elif img_s >= 0.55: why.append("mirip tulis tangan tapi konteks lemah (tanpa NIP / label penanda tangan / tempat-tanggal)")
     else: why.append("tidak mirip tanda tangan maupun penutup")
     return done({"kind": None}, why[0])
 
@@ -2308,7 +3016,7 @@ def link_orphan_nip_lines(blocks: List[Block]) -> None:
     (mis. jarak tanda tangan → nama sangat lebar, nama beberapa baris)."""
     sigs = [b for b in blocks if b.type == "signature" and b.bbox and b.signature_kind != "digital_field"]
     for p_ in blocks:
-        if p_.type != "paragraph" or not p_.bbox or p_.meta.get("signature_context") or not NIP_ANY_RE.match(p_.text or ""): continue
+        if p_.type != "paragraph" or not p_.bbox or p_.meta.get("signature_context") or not NIP_LINE_RE.match(p_.text or ""): continue
         col = lambda q: min(q.bbox[2], p_.bbox[2]) > max(q.bbox[0], p_.bbox[0])
         def crosses_label(s):                                        # ada baris jabatan/label lain di antara tanda tangan dan NIP → milik blok lain
             return any(q.type == "paragraph" and q.page == p_.page and q.bbox and col(q) and s.bbox[3] < q.bbox[1] < p_.bbox[1]
@@ -2328,7 +3036,28 @@ def link_orphan_nip_lines(blocks: List[Block]) -> None:
                 if not s.signer.get("name") and len(q.text) <= 70: s.signer["name"] = q.text
 
 
-def detect_unsigned_slots(ctx: PageCtx, sigs: List[Block], figs: List[Block]) -> List[Block]:
+def _slot_content(ctx: PageCtx, gap) -> Optional[Tuple[float, float, float, float]]:
+    """Objek isi (bukan garis tepi tabel) di ruang tanda tangan yang TAMPAK: gambar, kurva, garis miring, kotak berukuran (mis. kotak bersilang
+    "X" atau kotak abu-abu penutup tanda tangan). Garis/kotak tipis horizontal/vertikal (tepi sel tabel) diabaikan. → bbox gabungan atau None."""
+    objs = []
+    lo, hi = gap[0] - 120, gap[2] + 120                                                              # nama/jabatan tersamar dipersempit → ruang slot sempit
+    for o in list(ctx.page.images) + list(ctx.page.curves) + list(ctx.page.rects) + list(ctx.page.lines):
+        bb = (o["x0"], o["top"], o["x1"], o["bottom"]); w, h = bb[2] - bb[0], bb[3] - bb[1]
+        if w <= 2.5 or h <= 2.5: continue                                                            # garis tepi sel / garis bawah (bukan isi)
+        if o.get("object_type") == "rect" and (w > 0.9 * ctx.W or h > 0.5 * ctx.H): continue      # bingkai halaman / sel besar
+        if bb_inter_area(bb, gap) <= 0: continue
+        objs.append((max(bb[0], lo), max(bb[1], gap[1]), min(bb[2], hi), min(bb[3], gap[3])))
+    objs = [b for b in objs if b[2] > b[0] and b[3] > b[1]]
+    if not objs: return None
+    ub = objs[0]
+    for b in objs[1:]: ub = bb_union(ub, b)
+    try: g = np.asarray(ctx.crop(ub, pad=0).convert("L"))
+    except Exception: return None
+    if g.size == 0 or float((g < 235).mean()) < 0.02: return None                                  # objek tak tampak (putih / tertutup)
+    return ub
+
+
+def detect_unsigned_slots(ctx: PageCtx, sigs: List[Block], figs: List[Block], tables: Optional[List[Block]] = None) -> List[Block]:
     """Blok penanda tangan TANPA tanda tangan: jabatan/label, lalu RUANG KOSONG, lalu nama dan baris NIP — tanpa goresan, gambar, atau penutup
     di ruang itu. Menjadi blok `signature` dengan `signature_kind: "unsigned"` agar keluaran bisa menyatakan "tanda tangan: tidak ada"."""
     lines = _segment_lines(words_to_lines(ctx.words)); out: List[Block] = []
@@ -2336,11 +3065,15 @@ def detect_unsigned_slots(ctx: PageCtx, sigs: List[Block], figs: List[Block]) ->
     taken = [s.bbox for s in sigs] + [f.bbox for f in figs]
     page_objs = [(o["x0"], o["top"], o["x1"], o["bottom"]) for o in list(ctx.page.images) + list(ctx.page.curves) + list(ctx.page.rects)]
     for nl in lines:
-        if not NIP_ANY_RE.match(nl["text"]): continue
-        above = [l for l in lines if l is not nl and l["bottom"] <= nl["top"] + 1 and nl["top"] - l["bottom"] <= 14 and xov(l, nl, 20)]
-        if not above: continue
-        name = max(above, key=lambda l: l["bottom"])
-        if len(name["text"]) > 70 or NIP_ANY_RE.match(name["text"]): continue
+        if NIP_LINE_RE.match(nl["text"]):
+            above = [l for l in lines if l is not nl and l["bottom"] <= nl["top"] + 1 and nl["top"] - l["bottom"] <= 14 and xov(l, nl, 20)]
+            if not above: continue
+            name = max(above, key=lambda l: l["bottom"])
+            if len(name["text"]) > 70 or NIP_LINE_RE.match(name["text"]): continue
+        elif PEJABAT_MASK_RE.match(nl["text"]) and not any(NIP_LINE_RE.match(l["text"]) and -2 <= l["top"] - nl["bottom"] <= 14 and xov(l, nl, 20)
+                                                          for l in lines):
+            name = nl                                                # v23.4: nama pejabat tersamar tanpa baris NIP di bawahnya
+        else: continue
         cand = [l for l in lines if l["bottom"] <= name["top"] - CFG["unsigned_min_gap"] and name["top"] - l["bottom"] <= CFG["unsigned_max_gap"] and xov(l, name, 40)]
         if not cand: continue
         lab = max(cand, key=lambda l: l["bottom"])
@@ -2357,6 +3090,7 @@ def detect_unsigned_slots(ctx: PageCtx, sigs: List[Block], figs: List[Block]) ->
                 if SIG_LABEL_RE.search(" ".join(l["text"] for l in ext)): role_lines = list(ext); break
         role_text = " ".join(l["text"] for l in role_lines)
         if not (SIG_LABEL_RE.search(role_text) or lab["text"].rstrip().endswith(",")          # jabatan/label penanda tangan
+                or (nl is not name and _ROLE_WORD_RE.search(role_text) and len(role_text) <= 70)   # "Sekretaris [MASKED SATKER]", "Kepala Biro …" (hanya bila ada NIP)
                 or MASK_OPEN_RE.match(lab["text"])                                              # jabatan disamarkan "[MASKED DATA]"
                 or is_place(lab["text"])                                                        # "Kota, tanggal" langsung di atas ruang kosong
                 or (dp_above and len(lab["text"]) <= 70)): continue                             # jabatan apa pun tepat di bawah "Kota, tanggal"
@@ -2364,26 +3098,53 @@ def detect_unsigned_slots(ctx: PageCtx, sigs: List[Block], figs: List[Block]) ->
         if any(l is not lab and l is not name and l["top"] < gap[3] and l["bottom"] > gap[1] and min(l["x1"], gap[2]) > max(l["x0"], gap[0]) for l in lines): continue
         if any(bb_inter_area(t, gap) > 0 for t in taken): continue                                        # ada tanda tangan / figure → bukan kosong
         hidden = any(bb_inter_area(t, gap) > 0 for t in page_objs)
+        content, kind, conf, ev = None, "unsigned", 0.7, []
         if hidden:                                                   # ada objek PDF (mis. gambar putih pengganti tanda tangan): nilai dari TAMPILANNYA
             try: g = np.asarray(ctx.crop(gap, pad=0).convert("L"))
             except Exception: g = None
-            if g is None or g.size == 0 or float((g < 160).mean()) > CFG["unsigned_max_ink"]: continue     # ada yang tampak → bukan kosong
+            if g is None or g.size == 0: continue
+            if float((g < 160).mean()) > CFG["unsigned_max_ink"]:    # ada yang tampak: v23.4 — kotak penutup / coretan / goresan di slot = tanda tangan
+                content = _slot_content(ctx, gap)
+                if content is None: continue
+                f = analyze_signature_image(ctx.crop(content, pad=1)); img_s, iev = sig_image_score(f, None); ms, mev, _mk = mask_score(f, None)
+                diag = any(o.get("object_type") in ("line", "curve") and abs(o["x1"] - o["x0"]) > 8 and abs(o["bottom"] - o["top"]) > 8
+                           and bb_inter_area((o["x0"], o["top"], o["x1"], o["bottom"]), content) > 0 for o in list(ctx.page.lines) + list(ctx.page.curves))
+                boxy = any(bb_inter_area((o["x0"], o["top"], o["x1"], o["bottom"]), content) > 0.25 * bb_area(content) for o in ctx.page.rects
+                           if o["x1"] - o["x0"] > 2.5 and o["bottom"] - o["top"] > 2.5)
+                if boxy or ms >= 0.5 or img_s < 0.45:                # kotak (bersilang / abu-abu) di ruang tanda tangan = penutup, bukan goresan
+                    kind, conf, ev = "masked", 0.65, list(dict.fromkeys(mev + (["garis_silang"] if diag else []) + ["kotak_penutup_di_slot"]))
+                else:
+                    kind, conf, ev = "handwritten", 0.6, iev + ["goresan_di_slot"]
         pl = place_line(lab["text"]) or (DATEPLACE_RE.match(lab["text"]) and {})          # "Yogyakarta," tepat di atas slot = tempat, bukan jabatan
         if DATEPLACE_RE.match(lab["text"]):
             m = re.match(r"^\s*([A-Z][A-Za-z .]{2,30}),\s*(\d{1,2}\s+\w+\s+\d{4})", lab["text"]); pl = {"place": m.group(1).strip(), "date": m.group(2)}
-        signer = {**({"role": clean(role_text).rstrip(",: ")} if not pl else pl), "name": clean(name["text"]), "nip_present": True}
+        signer = {**({"role": clean(role_text).rstrip(",: ")} if not pl else pl), "name": clean(name["text"]), **({"nip_present": True} if nl is not name else {})}
         r0 = role_lines[0]
         dpl = next((l for l in lines if l not in role_lines and is_place(l["text"]) and 0 <= r0["top"] - l["bottom"] <= 30 and xov(l, r0, 60)), None)
         if dpl is not None and not pl:                                 # tempat-tanggal di atas jabatan
             m = re.match(r"^\s*([A-Z][A-Za-z .]{2,30}),\s*(\d{1,2}\s+\w+\s+\d{4})", dpl["text"])
             signer.update({"place": m.group(1).strip(), "date": m.group(2)} if m else (place_line(dpl["text"]) or {}))
-        v = nip_value(nl["text"])
+        v = nip_value(nl["text"]) if nl is not name else None
         if v: signer["nip"] = v
         boxes = [(l["x0"], l["top"], l["x1"], l["bottom"]) for l in tuple(role_lines) + (name, nl) + ((dpl,) if dpl is not None else ())]
-        ctx.debug.append(f"slot tanda tangan KOSONG @{[round(v) for v in gap]} (jabatan → ruang kosong {gap[3] - gap[1]:.0f} pt → nama → NIP)")
-        out.append(Block("signature", ctx.pno, gap, signature_kind="unsigned", signer=signer,
-                         meta={"source": "native", "tier": 0, "method": "unsigned_slot", "signed": False, "confidence": 0.7, "_ctx_boxes": boxes,
-                               **({"blank_object": True} if hidden else {})}))
+        if kind == "unsigned":
+            ctx.debug.append(f"slot tanda tangan KOSONG @{[round(v) for v in gap]} (jabatan → ruang kosong {gap[3] - gap[1]:.0f} pt → nama → NIP)")
+            out.append(Block("signature", ctx.pno, gap, signature_kind="unsigned", signer=signer,
+                             meta={"source": "native", "tier": 0, "method": "unsigned_slot", "signed": False, "confidence": 0.7, "_ctx_boxes": boxes,
+                                   **({"blank_object": True} if hidden else {})}))
+            continue
+        ctx.debug.append(f"slot tanda tangan BERISI ({kind}) @{[round(v) for v in content]} (jabatan → objek {ev} → nama → NIP)")
+        for tb in list(tables or []):                                # kotak penutup yang terbaca sebagai tabel → bukan tabel; teksnya kembali mengalir
+            if tb.type == "table" and bb_inter_area(tb.bbox, content) >= 0.3 * bb_area(content) \
+                    and tb.bbox[1] >= lab["top"] - 4 and tb.bbox[3] <= nl["bottom"] + 4 + 0.5 * (nl["bottom"] - nl["top"]):
+                tables.remove(tb)
+                for w in words_in_box(ctx.words, tb.bbox, slack=0.5): w["used"] = False
+                ctx.debug.append(f"tabel @{[round(v) for v in tb.bbox]} = kotak penutup tanda tangan → dibuang")
+        sb = Block("signature", ctx.pno, content, signature_kind=kind, signer=signer,
+                   meta={"source": "native", "tier": 0, "method": "signature_slot", "confidence": conf, "evidence": ev + ["layout_blok_tanda_tangan"],
+                         "needs_review": conf < CFG["sig_min_conf"], "source_shape": "vector", "_ctx_boxes": boxes})
+        sb.asset = ctx.assets.save(ctx.crop(content, pad=3), ctx.pno, "sig")
+        out.append(sb)
     return out
 
 
@@ -2462,7 +3223,7 @@ def digital_field_block(ctx: PageCtx, page, w: dict) -> Block:
     bbox = (x0, H_ - y1, x1, H_ - y0); visible = (x1 - x0) > 2 and (y1 - y0) > 2
     # Nama di sertifikat / kamus /Sig TIDAK tampak di halaman (bisa nama asli dari dokumen yang namanya disamarkan) → bukan signer.name.
     # signer diisi dari teks yang tampak di sekitar kolom (jabatan, tempat-tanggal, nama, NIP), sama seperti tanda tangan lain.
-    cx = signature_context(words_to_lines(page_words(page)), bbox) if visible else {"signer": {}, "boxes": []}
+    cx = signature_context(words_to_lines(page_words(page)), bbox, keep_covered=True) if visible else {"signer": {}, "boxes": []}
     signer = dict(cx["signer"])
     hidden = {k: v for k, v in (("sig_name", w.get("name")), ("cert_subject", w.get("cert_subject")), ("cert_issuer", w.get("cert_issuer"))) if v} \
         if CFG.get("sig_cert_names") else {}
@@ -2478,13 +3239,18 @@ def digital_field_block(ctx: PageCtx, page, w: dict) -> Block:
     return blk
 
 
+_TTE_STMT_RE = re.compile(r"(ditandatangani|ditanda\s*tangani)\s+(secara\s+)?elektronik|dokumen\s+ini\s+(telah\s+)?(di)?tanda\s*tangan|"
+                          r"digitally\s+signed|electronically\s+signed|tanda\s*tangan\s+elektronik\s*(oleh|:)|^\s*\W*\s*TTE\s*\W*\s*$", re.I)
+
+
 def tte_text_signatures(blocks: List[Block]) -> List[Block]:
     """Paragraf pernyataan TTE: tautkan ke QR TERDEKAT (satu blok), atau jadikan blok `electronic_text` sendiri.
     Pernyataan berakhiran ":" ("Ditandatangani secara elektronik oleh:") → paragraf rapat di bawahnya = penanda tangan."""
     out: List[Block] = []; skip: set = set()
     for i, b in enumerate(blocks):
         if id(b) in skip: continue
-        if b.type in ("paragraph", "textbox") and b.bbox and not b.meta.get("zone") and TTE_RE.search(b.text):
+        if (b.type in ("paragraph", "textbox") and b.bbox and not b.meta.get("zone") and TTE_RE.search(b.text)
+                and len(b.text or "") <= 250 and _TTE_STMT_RE.search(b.text)):     # v23.7: paragraf isi yang menyebut BSSN/TTE bukan ttd
             text, signer = b.text, None
             if b.text.rstrip().endswith(":") and i + 1 < len(blocks):
                 nx = blocks[i + 1]
@@ -2675,6 +3441,45 @@ def merge_tables(a: Block, b: Block):
     normalize_grid(a)
 
 
+def _pad_outer_col(a: Block, b: Block) -> bool:
+    """v23.7: potongan B = tabel A tanpa satu kolom TEPI (kolom "No" yang selnya ber-rowspan dari halaman sebelumnya tidak bergaris di halaman ini):
+    tepi kolom B = tepi A kecuali yang terluar (selisih <= 1,5% lebar halaman) → B diberi kolom kosong di sisi itu."""
+    ea, eb = a.col_edges or [], b.col_edges or []
+    if len(ea) < 3 or len(eb) != len(ea) - 1: return False
+    Wa, Wb = a.meta.get("_W", 1) or 1, b.meta.get("_W", 1) or 1
+    na, nb = [x / Wa for x in ea], [x / Wb for x in eb]
+    for side, ref in (("left", na[1:]), ("right", na[:-1])):
+        if all(abs(p - q) <= 0.015 for p, q in zip(ref, nb)):
+            if side == "left":
+                for c in b.cells: c.c += 1
+                b.col_edges = [ea[0] * Wb / Wa] + list(eb); b.cells += [Cell(r, 0) for r in range(b.n_rows)]
+            else:
+                b.col_edges = list(eb) + [ea[-1] * Wb / Wa]; b.cells += [Cell(r, b.n_cols) for r in range(b.n_rows)]
+            b.n_cols += 1; b.cells.sort(key=lambda c: (c.r, c.c))
+            b.meta.setdefault("warnings", []).append(f"kolom tepi {side} yang tidak bergaris di potongan lanjutan ditambahkan (kosong)")
+            return True
+    return False
+
+
+def _map_cols_onto(a: Block, b: Block) -> bool:
+    """v23.8: potongan B (tanpa header, halaman berikutnya) yang jumlah kolomnya sedikit berbeda dari A (garis header & badan A tidak segaris →
+    A punya kolom tipis tambahan) → setiap tepi kolom B dipetakan ke tepi A terdekat (<= 2% lebar halaman, urutan terjaga, tepi luar cocok);
+    sel B mendapat colspan sesuai tepi A. Hanya untuk A ber-header dan B tanpa header, selisih kolom <= 3."""
+    ea, eb = a.col_edges or [], b.col_edges or []
+    if not a.header_rows or b.header_rows or len(eb) < 3 or len(ea) < 3 or abs(len(ea) - len(eb)) > 3: return False
+    Wa, Wb = a.meta.get("_W", 1) or 1, b.meta.get("_W", 1) or 1
+    na, nb = [x / Wa for x in ea], [x / Wb for x in eb]
+    if abs(na[0] - nb[0]) > 0.01 or abs(na[-1] - nb[-1]) > 0.01: return False
+    idx = [int(np.argmin([abs(e - u) for u in na])) for e in nb]
+    if any(abs(nb[k] - na[idx[k]]) > 0.02 for k in range(len(nb))) or any(j2 <= j1 for j1, j2 in zip(idx, idx[1:])): return False
+    if idx[0] != 0 or idx[-1] != len(na) - 1: return False
+    for c in b.cells: c0, c1 = idx[c.c], idx[c.c + c.colspan]; c.c, c.colspan = c0, max(1, c1 - c0)
+    b.n_cols = a.n_cols; b.col_edges = [u * Wb for u in na]
+    b.meta.setdefault("warnings", []).append(f"kolom potongan lanjutan dipetakan ke kolom tabel di atasnya ({len(eb) - 1} → {len(ea) - 1} kolom)")
+    b.meta["needs_review"] = True
+    return True
+
+
 def merge_cross_page_tables(blocks: List[Block], pages_info: Dict[int, dict]) -> List[Block]:
     """Gabungkan tabel B (halaman n+1) ke tabel A (halaman n). Blok kop/kaki halaman di antaranya dilewati.
     Bukti penggabungan: kolom cocok DAN (A dekat dasar halaman & B dekat atas halaman, ATAU tepi kolom hampir identik)."""
@@ -2682,7 +3487,7 @@ def merge_cross_page_tables(blocks: List[Block], pages_info: Dict[int, dict]) ->
     for b in blocks:
         if b.type == "table":
             j = len(out) - 1
-            while j >= 0 and (out[j].meta.get("zone") in ("header", "footer")
+            while j >= 0 and ((out[j].meta.get("zone") in ("header", "footer") and out[j].type != "heading")   # v23.5: judul bagian di pita kop = isi
                               or (out[j].meta.get("source") == "ocr" and out[j].type == "paragraph" and len((out[j].text or "").strip()) <= 2)   # bintik OCR
                               or (out[j].type in ("figure", "signature") and (out[j].meta.get("overlay") or out[j].meta.get("_cell") is not None))): j -= 1   # cap / ttd di dalam tabel
             prev = out[j] if j >= 0 else None
@@ -2700,6 +3505,10 @@ def merge_cross_page_tables(blocks: List[Block], pages_info: Dict[int, dict]) ->
                 if _cols_compatible(prev, b) and (pos_ok or _cols_compatible(prev, b, CFG["xpage_col_tight"])):
                     merge_tables(prev, b); continue
                 if not _cols_compatible(prev, b) and pos_ok and _unify_cols(prev, b):
+                    merge_tables(prev, b); continue
+                if not _cols_compatible(prev, b) and pos_ok and _pad_outer_col(prev, b):   # v23.7
+                    merge_tables(prev, b); continue
+                if not _cols_compatible(prev, b) and pos_ok and _map_cols_onto(prev, b):   # v23.8
                     merge_tables(prev, b); continue
                 if dbg is not None:
                     Wa, Wb = prev.meta.get("_W", 1) or 1, b.meta.get("_W", 1) or 1
@@ -2730,8 +3539,34 @@ def lines_to_blocks(ctx: PageCtx, lines: List[dict]) -> List[Block]:
     return out
 
 
-def remove_running_margins(blocks: List[Block], n_pages: int):
+def _page_number_blocks(blocks: List[Block], pages_info: Optional[Dict[int, dict]]) -> set:
+    """v23.5: nomor halaman DI LUAR pita kaki (halaman besar / margin bawah lebar: "5" di y = 0,87 H) — paragraf berisi angka saja, blok isi
+    terbawah halamannya, sempit, di 30% bawah halaman, dan selisih nilainya dengan nomor halaman PDF sama di >= 2 halaman. Dulu tertinggal
+    sebagai paragraf "5" di antara potongan tabel dan memutus penggabungan tabel lintas halaman. Return {id blok}."""
+    if not pages_info: return set()
+    last: Dict[int, Block] = {}
+    for b in blocks:
+        if not b.bbox or b.meta.get("zone"): continue
+        if b.page not in last or b.bbox[3] > last[b.page].bbox[3]: last[b.page] = b
+    cands = []
+    for p, b in last.items():
+        H = (pages_info.get(p) or {}).get("height")
+        m = re.fullmatch(r"\s*-?\s*(\d{1,3})\s*-?\s*", b.text or "") if b.type == "paragraph" else None
+        if not m or not H or (b.bbox[1] + b.bbox[3]) / 2 < 0.7 * H or bb_w(b.bbox) > 40: continue
+        cands.append((b, int(m.group(1)) - p))
+    offs: Dict[int, int] = {}
+    for _b, o in cands: offs[o] = offs.get(o, 0) + 1
+    if not offs: return set()
+    return {id(b) for b, o in cands if offs[o] >= 2}                    # tiap selisih (bagian Word bernomor sendiri) yang muncul >= 2 halaman
+
+
+_ESIGN_STAMP_RE = re.compile(r"^\s*(catatan\s*:?|-?\s*uu\s+ite\b.*|[\"“]?\s*informasi\s+elektronik\s+dan/atau.*|"
+                             r"-?\s*dokumen\s+ini\s+(telah\s+)?ditandatangani\s+secara\s+elektronik.*)\s*$", re.I)
+
+
+def remove_running_margins(blocks: List[Block], n_pages: int, pages_info: Optional[Dict[int, dict]] = None):
     """Buang nomor halaman & kop/kaki yang berulang. Return (blok tersisa, daftar teks kop/kaki berulang)."""
+    pn = _page_number_blocks(blocks, pages_info)
     keys: Dict[str, set] = {}
     for b in blocks:
         z = b.meta.get("zone")
@@ -2740,6 +3575,10 @@ def remove_running_margins(blocks: List[Block], n_pages: int):
     kept, removed = [], {}
     for b in blocks:
         z = b.meta.get("zone")
+        if id(b) in pn: removed.setdefault("footer:page_number", None); continue
+        if (b.type == "paragraph" and _ESIGN_STAMP_RE.match(b.text or "")                  # v23.7: stempel e-sign (huruf <= 6,5 pt / pita kaki)
+                and (z == "footer" or (b.meta.get("_size") or 99) <= 6.5)):
+            removed.setdefault("footer:Catatan: stempel tanda tangan elektronik (UU ITE / BSrE)", None); continue
         if b.type == "paragraph" and z:
             k = re.sub(r"\d+", "#", norm_key(b.text))
             if PAGE_NUM_RE.match(b.text): removed.setdefault(f"{z}:page_number", None); continue
@@ -2756,13 +3595,18 @@ def classify_and_merge_text(blocks: List[Block]) -> List[Block]:
         if b.type == "paragraph" and b.meta.get("_line"):
             lvl = heading_info(b.text, b.meta.get("_bold", False), (b.meta.get("_size") or body) / body)
             if lvl: b.type, b.level, b.section = "heading", lvl, match_section(b.text)
+    sig_ctx: Dict[int, list] = {}                                             # v23.5: baris jabatan/nama/NIP milik blok tanda tangan
+    for s in blocks:
+        if s.type == "signature" and s.meta.get("_ctx_boxes"): sig_ctx.setdefault(s.page, []).extend(s.meta["_ctx_boxes"])
+    in_sig = lambda b: any(bb_inter_area(b.bbox, bx) >= 0.5 * max(1e-6, min(bb_area(b.bbox), bb_area(bx))) for bx in sig_ctx.get(b.page, []))
     out: List[Block] = []
     for b in blocks:
         prev = out[-1] if out else None
         if (b.type == "paragraph" and b.meta.get("_line") and prev is not None and prev.type == "paragraph" and prev.meta.get("_line")
                 and prev.page == b.page and not LIST_START.match(b.text) and not kv_match(b.text) and not re.match(r"(?i)nip\b", b.text)
                 and bb_w(prev.bbox) > 0.55 * b.meta.get("_W", 595) * 0.8
-                and (b.bbox[1] - prev.bbox[3]) < 0.8 * prev.meta.get("_h", 12)):
+                and (b.bbox[1] - prev.bbox[3]) < 0.8 * prev.meta.get("_h", 12)
+                and not in_sig(b)):                                          # baris konteks tanda tangan tidak dilebur ke paragraf di atasnya
             prev.text += " " + b.text
             prev.bbox = bb_union(prev.bbox, b.bbox); prev.meta["_lines"] = prev.meta.get("_lines", []) + b.meta.get("_lines", [])
         else:
@@ -2815,17 +3659,90 @@ def _cols(words: List[dict], split_x: float) -> Tuple[List[dict], List[dict]]:
     return [w for w in words if (w["x0"] + w["x1"]) / 2 < split_x], [w for w in words if (w["x0"] + w["x1"]) / 2 >= split_x]
 
 
+def _kv_new_label(prev: List[dict], left: List[dict]) -> bool:
+    """v23.4: baris TANPA pemisah ':' yang kolom labelnya berisi label identitas utuh ("Kegiatan", "Sasaran Program", "Satuan Ukur Keluaran")
+    = rekaman BARU (titik dua hilang di dokumen), bukan lanjutan label sebelumnya — kecuali gabungan keduanya juga label utuh
+    ("Indikator Kinerja" + "Program", "Klasifikasi" + "Rincian Output", "Rincian Output" + "(RO)")."""
+    key = globals().get("_ck_label_key")
+    if key is None or not left: return False
+    lt = " ".join(w["text"] for w in left); pt = " ".join(w["text"] for w in prev)
+    return key(lt) is not None and key(f"{pt} {lt}") is None and len(lt) <= 40
+
+
+def _kv_band_lines(lines: List[dict]) -> Tuple[List[dict], Dict[int, List[dict]]]:
+    """v23.5: formulir tanpa garis yang label & nilainya DIPUSATKAN vertikal per baris ("Klasifikasi Rincian Output" / "(KRO)" di samping
+    ": nilai"; nilai 2 baris di samping "Label :" 1 baris): baris visual label, ':' dan nilai saling tumpang-tindih vertikal (>= 25% tinggi
+    baris — baris paragraf biasa tidak pernah), atau baris label tanpa ':' yang TEPAT diikuti baris berawalan ':' (": [MASKED DATA]"). Rantai baris tumpang-tindih yang memuat tepat satu ':' dengan label di kirinya digabung menjadi
+    SATU baris virtual (kata label urut atas-bawah, ':', lalu kata nilai urut atas-bawah). Return (baris, {id baris virtual: baris asli})."""
+    order = sorted(lines, key=lambda l: l["top"]); groups, i = [], 0
+    while i < len(order):
+        grp = [order[i]]; j = i + 1
+        while j < len(order):
+            a, b = grp[-1], order[j]
+            ov = a["bottom"] - b["top"] >= 0.25 * min(a["h"], b["h"])
+            lead = (b["words"] and b["words"][0]["text"][:1] in KV_SEP_CHARS and not any(w["text"][:1] in KV_SEP_CHARS for w in a["words"])
+                    and b["top"] - a["bottom"] <= 0.4 * min(a["h"], b["h"]))      # "Kementerian Negara/ Lembaga" lalu tepat di bawahnya ": nilai"
+            if not (ov or lead): break
+            grp.append(b); j += 1
+        if len(grp) >= 2: groups.append(grp)
+        i = j
+    vmap: Dict[int, List[dict]] = {}; first: Dict[int, dict] = {}
+    for grp in groups:
+        ws = [w for l in grp for w in l["words"]]
+        seps = [w for w in ws if w["text"] in KV_SEP_CHARS or (w["text"][:1] in KV_SEP_CHARS and len(w["text"]) > 1 and w["text"][1] not in KV_SEP_CHARS)]
+        if len(seps) != 1 or len(grp) > 4: continue
+        s = seps[0]
+        lab = sorted([w for w in ws if w is not s and w["x1"] <= s["x0"] + 1], key=lambda w: (round(w["top"]), w["x0"]))
+        val = sorted([w for w in ws if w is not s and w["x0"] >= s["x0"] - 1 and w not in lab], key=lambda w: (round(w["top"]), w["x0"]))
+        if not lab or len(lab) + len(val) + 1 != len(ws): continue
+        words = lab + [s] + val
+        v = dict(grp[0]); v.update(words=words, text=" ".join(w["text"] for w in words), top=min(l["top"] for l in grp), bottom=max(l["bottom"] for l in grp),
+                                  x0=min(l["x0"] for l in grp), x1=max(l["x1"] for l in grp), h=float(np.median([l["h"] for l in grp])))
+        vmap[id(v)] = grp; first[id(grp[0])] = v
+    if not vmap: return lines, {}
+    member = {id(l) for g in vmap.values() for l in g}; out = []
+    for l in lines:
+        if id(l) in first: out.append(first[id(l)])
+        elif id(l) not in member: out.append(l)
+    return out, vmap
+
+
+def _kv_lead_label(m: dict, split: float, ln: dict, left: List[dict], right: List[dict], order: List[dict], i: int, used_ids: set) -> bool:
+    """v23.5: baris TANPA ':' sebelum jangkar pertama ("Kementerian/Lembaga    [MASKED DATA]") = rekaman formulir bila labelnya label identitas
+    utuh, sejajar kolom label, nilainya mulai di kolom pemisah/nilai, dan jangkar formulir ini menyusul dalam jarak antar-rekaman."""
+    key = globals().get("_ck_label_key")
+    if key is None or not left or not right or _kv_split(ln): return False
+    if abs(left[0]["x0"] - m["lab"]) > CFG["kv_label_tol"] or max(w["x1"] for w in left) >= split: return False
+    if min(w["x0"] for w in right) < m["sep"] - CFG["kv_sep_tol"] or key(" ".join(w["text"] for w in left)) is None: return False
+    y = ln["bottom"]
+    for nx in order[i + 1:]:
+        if id(nx) in used_ids: continue
+        if nx["top"] - y > CFG["kv_max_row_gap"] * max(nx["h"], ln["h"], 6.0): return False
+        if id(nx) in m["ids"]: return True
+        y = nx["bottom"]
+    return False
+
+
+def _kv_title_line(ln: dict) -> bool:
+    """v23.8: baris judul ("DAFTAR ISI", "KERANGKA ACUAN KERJA", judul kapital tebal pendek) bukan lanjutan nilai formulir halaman sebelumnya."""
+    t = clean(ln.get("text") or "")
+    if _TOC_TITLE_RE.match(t): return True
+    letters = [ch for ch in t if ch.isalpha()]
+    return bool(letters) and t.isupper() and len(t.split()) <= 6 and bool(ln.get("bold")) and not MASK_OPEN_RE.search(t)
+
+
 def detect_kv_forms(ctx: PageCtx, lines: List[dict], carry: Optional[Block] = None) -> Tuple[List[Block], List[dict]]:
     """Kenali formulir label : nilai dari baris sisa (setelah tabel/figure). `carry` = kv_form di dasar halaman sebelumnya: posisi kolomnya
     dipakai untuk baris lanjutan di atas halaman ini (nilai/daftar yang terpotong pergantian halaman). Return (blok kv_form, baris sisa)."""
     cm = carry.meta.get("_kv_model") if (carry is not None and carry.meta.get("method") == "kv_form") else None
     tol, ltol = CFG["kv_sep_tol"], CFG["kv_label_tol"]
+    lines_in = lines; lines, vmap = _kv_band_lines(lines)                 # v23.5: label/nilai dipusatkan vertikal → satu baris
     body = [ln for ln in lines if CFG["margin_top"] * ctx.H <= (ln["top"] + ln["bottom"]) / 2 <= (1 - CFG["margin_bottom"]) * ctx.H]
     anchors = []
     for ln in body:
         sp = _kv_split(ln)
         if sp and sp[0]: anchors.append((ln, sp))
-    if len(anchors) < 2 and cm is None: return [], lines
+    if len(anchors) < 2 and cm is None: return [], lines_in
     # kelompokkan jangkar menurut x pemisah (dan x awal label)
     groups: List[List[tuple]] = []
     for a in sorted(anchors, key=lambda a: a[1][1]["x0"]):
@@ -2845,7 +3762,7 @@ def detect_kv_forms(ctx: PageCtx, lines: List[dict], carry: Optional[Block] = No
         mine = [a for a in anchors if abs(a[1][1]["x0"] - cm["sep"]) <= tol and abs(a[1][0][0]["x0"] - cm["lab"]) <= ltol]
         models = [m for m in models if abs(m["sep"] - cm["sep"]) > tol]
         models.insert(0, {**cm, "ids": {id(a[0]) for a in mine}, "seps": {id(a[0]): a[1] for a in mine}, "carry": True})
-    if not models: return [], lines
+    if not models: return [], lines_in
     body = body + _kv_zone_lines(ctx, lines, body, models)       # baris formulir yang jatuh di pita kop/kaki (formulir terpotong pergantian halaman)
     order = sorted(body, key=lambda l: l["top"]); used_ids = set(); out_blocks = []
     for m in models:
@@ -2868,15 +3785,22 @@ def detect_kv_forms(ctx: PageCtx, lines: List[dict], carry: Optional[Block] = No
                 i += 1; continue
             left, right = _cols(ln["words"], split)
             if not recs:
-                if (m.get("carry") and not skipped and right and not left and not _kv_split(ln)
+                if (m.get("carry") and not skipped and right and not left and not _kv_split(ln) and not _kv_title_line(ln)
                         and min(w["x0"] for w in right) >= m["val"] - CFG["kv_val_tol"]):           # lanjutan nilai dari halaman sebelumnya
                     recs.append({"anchor": False, "label": [], "value": list(right), "glued": False, "sep": ":"}); cur_lines.append(ln); i += 1; continue
+                if _kv_lead_label(m, split, ln, left, right, order, i, used_ids):            # v23.5: "Kementerian/Lembaga   nilai" tanpa ':'
+                    recs.append({"anchor": False, "label": list(left), "value": list(right), "glued": False, "sep": ":"}); cur_lines.append(ln)
+                    i += 1; continue
                 skipped = True; i += 1; continue
             sp = _kv_split(ln)
             ok = False
             rv = recs[-1]["value"]
             vmin = min(m["val"], min(w["x0"] for w in rv) if rv else m["val"]) - CFG["kv_val_tol"]   # kolom nilai ATAU awal nilai rekaman ini
             nxt = _kv_list_next(rv, right)                                         # baris = item berikut dari daftar bernomor nilai ini
+            if not (sp and sp[0]) and left and abs(left[0]["x0"] - m["lab"]) <= ltol and max(w["x1"] for w in left) < split \
+                    and gap <= CFG["kv_max_row_gap"] * h and _kv_new_label(recs[-1]["label"], left):
+                recs.append({"anchor": False, "label": list(left), "value": list(right), "glued": False, "sep": ":"}); cur_lines.append(ln)
+                i += 1; continue                                                   # label tanpa ':' = rekaman baru (v23.4)
             if sp and sp[0]: ok = False                                           # pemisah tidak sejajar → formulir lain / prosa
             elif right and (not left) and min(w["x0"] for w in right) >= vmin \
                     and gap <= (CFG["kv_max_row_gap"] if nxt else CFG["kv_cont_gap"]) * h:
@@ -2889,7 +3813,7 @@ def detect_kv_forms(ctx: PageCtx, lines: List[dict], carry: Optional[Block] = No
             if cur_lines and ln["top"] > cur_lines[0]["top"]: flush()
             i += 1
         flush()
-    return out_blocks, [ln for ln in lines if id(ln) not in used_ids]
+    return out_blocks, [o for ln in lines if id(ln) not in used_ids for o in vmap.get(id(ln), [ln])]
 
 
 def _kv_list_next(value_words: List[dict], line_words: List[dict]) -> bool:
@@ -3986,6 +4910,103 @@ def process_page(ctx: PageCtx, carry: Optional[Block] = None) -> List[Tuple[floa
     return _process_body(ctx, carry)
 
 
+_GANTT_ITEM_RE = re.compile(r"^\s*(\d{1,2}|[a-zA-Z])[.)]?\s+(\S.*)$")
+
+
+def _gantt_one(ctx: PageCtx, tb: Block) -> Optional[Block]:
+    """Satu tabel kisi bulan tanpa kolom kegiatan → tabel jadwal lengkap (lihat rebuild_floating_gantt) atau None bila polanya tidak cocok."""
+    if tb.type != "table" or not tb.cells or tb.meta.get("method") == "kv_form" or tb.n_cols < 4: return None
+    d = tb.to_dict(); G = _grid(d); m = tb.n_cols
+    kr = None
+    for r in range(min(3, tb.n_rows)):
+        a, b, _run = _tl_run(G, r, m)
+        if a == 0 and b - a >= max(4, m - 1): kr = r; break                  # (hampir) semua kolom = kolom waktu, tanpa kolom No/Kegiatan
+    if kr is None: return None
+    if any(c.text and c.r > kr and not ACTIVE_MARK_RE.match(c.text) for c in tb.cells): return None   # badan kisi harus kosong / bertanda
+    tx0, ttop, tx1, tbot = tb.bbox
+    labw = [w for w in ctx.words if ttop - 2 <= w["top"] and w["bottom"] <= tbot + 2 and tx0 - 1 <= (w["x0"] + w["x1"]) / 2 <= tx1 + 1
+            and _time_label(w["text"]) is not None]
+    if len(labw) < 3: return None
+    cys = sorted((w["top"] + w["bottom"]) / 2 for w in labw)
+    ky = max(cys, key=lambda y: sum(abs(y - z) <= 3 for z in cys))          # pita baris label waktu
+    row = sorted({id(w): w for w in ctx.words if abs((w["top"] + w["bottom"]) / 2 - ky) <= 3 and w["x0"] >= tx0 - 2
+                  and _time_label(w["text"]) is not None}.values(), key=lambda w: w["x0"])
+    seq = [_time_label(w["text"]) for w in row]
+    if len(row) < 4 or len({s[1] for s in seq}) != 1 or any(q[0] != p[0] + 1 for p, q in zip(seq, seq[1:])): return None
+    cx = [(w["x0"] + (w.get("x1_full") or w["x1"])) / 2 for w in row]; cw = statistics.median([q - p for p, q in zip(cx, cx[1:])])
+    edges = [cx[0] - cw / 2] + [(p + q) / 2 for p, q in zip(cx, cx[1:])] + [cx[-1] + cw / 2]        # kolom dari posisi label (kisi bisa terpotong)
+    key_bottom = max(w["bottom"] for w in row)
+    region = [w for w in ctx.words if not w["used"] and w["top"] >= ttop - 4 and w["bottom"] <= tbot + 120 and w["x0"] < tx0 - 2]
+    lines = sorted(words_to_lines(region), key=lambda l: l["top"])
+    items: List[dict] = []; head: List[dict] = []; prev_bottom = None
+    for ln in lines:
+        if prev_bottom is not None and items and ln["top"] - prev_bottom > 30: break                  # akhir blok kegiatan
+        lc = (ln["top"] + ln["bottom"]) / 2
+        wide = ln["x1"] > tx0 + 3 or any(not w["used"] and w["x0"] >= tx0 - 2 and abs((w["top"] + w["bottom"]) / 2 - lc) < 3
+                                         and _time_label(w["text"]) is None for w in ctx.words)
+        if wide:                                                                                       # baris selebar halaman (judul/paragraf berikutnya)
+            if items: break
+            return None
+        mt = _GANTT_ITEM_RE.match(ln["text"])
+        if ln["bottom"] <= key_bottom + 3 and not items: head.append(ln); prev_bottom = ln["bottom"]; continue
+        if mt and (not items or abs(ln["x0"] - items[0]["x0"]) <= 8):
+            items.append({"no": mt.group(1), "text": [mt.group(2)], "x0": ln["x0"], "top": ln["top"], "bottom": ln["bottom"], "lines": [ln]})
+        elif items:
+            items[-1]["text"].append(ln["text"]); items[-1]["bottom"] = ln["bottom"]; items[-1]["lines"].append(ln)
+        else:
+            return None
+        prev_bottom = ln["bottom"]
+    if len(items) < 2 or items[0]["top"] < key_bottom - 2: return None
+    segs = _segment_lines(head) if head else []
+    labels = [s["text"] for s in segs][:2] if len(segs) >= 2 else ["No", (segs[0]["text"] if segs else "Kegiatan")]
+    parent = " ".join(dict.fromkeys(clean(c.text).replace("\n", " ") for c in tb.cells if c.r < kr and c.text)) or None
+    n_t = len(row); hr = 2 if parent else 1; cells: List[Cell] = []
+    cells.append(Cell(0, 0, rowspan=hr, text=labels[0], header=True)); cells.append(Cell(0, 1, rowspan=hr, text=labels[1], header=True))
+    if parent: cells.append(Cell(0, 2, colspan=n_t, text=parent, header=True))
+    for k, w in enumerate(row): cells.append(Cell(hr - 1, 2 + k, text=w["text"], header=True))
+    n_on = 0
+    for i, it in enumerate(items):
+        r = hr + i
+        y0 = it["top"] - 1 if i == 0 else (items[i - 1]["bottom"] + it["top"]) / 2
+        y1 = (it["bottom"] + items[i + 1]["top"]) / 2 if i + 1 < len(items) else it["bottom"] + 4
+        cells.append(Cell(r, 0, text=it["no"])); cells.append(Cell(r, 1, text=" ".join(it["text"])))
+        for k in range(n_t):
+            f = _render_cell_fill(ctx, (edges[k], y0, edges[k + 1], y1)); n_on += bool(f)
+            cells.append(Cell(r, 2 + k, fill=f))
+    if not n_on: return None
+    for it in items:
+        for ln in it["lines"]:
+            for w in ln["words"]: w["used"] = True
+    for ln in head:
+        for w in ln["words"]: w["used"] = True
+    x0 = min([tx0] + [l["x0"] for l in head] + [it["x0"] for it in items])
+    bbox = (x0, min(ttop, *(l["top"] for l in head)) if head else ttop, max(tx1, edges[-1]), max(tbot, items[-1]["bottom"] + 4))
+    split = min((min(w["x0"] for w in it["lines"][0]["words"][1:]) for it in items if len(it["lines"][0]["words"]) > 1), default=x0 + 20)
+    ctx.debug.append(f"jadwal mengambang @{[round(v) for v in bbox]}: kisi bulan {n_t} kolom + {len(items)} kegiatan teks di kiri → tabel jadwal "
+                     f"({n_on} sel aktif dari tampilan halaman)")
+    return Block("table", ctx.pno, bbox, cells=cells, n_rows=hr + len(items), n_cols=2 + n_t, header_rows=hr, pages=[ctx.pno],
+                 parts=[{"page": ctx.pno, "bbox": bbox}], col_edges=[x0 - 1, split - 1] + edges,
+                 meta={**{k: v for k, v in tb.meta.items() if not k.startswith("_row") and k not in ("_v_top", "_v_bot", "_open_top", "_open_bot")},
+                       "method": "gantt_rebuild", "confidence": 0.6, "needs_review": True,
+                       "review_reasons": ["jadwal disusun ulang: kolom kegiatan tanpa garis di kiri kisi bulan; sel aktif dibaca dari warna halaman (verifikasi)"]})
+
+
+def rebuild_floating_gantt(ctx: PageCtx, tables: List[Block]) -> List[Block]:
+    """v23.4 — Jadwal "mengambang": hanya kisi bulan yang bergaris (header "Bulan ke-" + 1..12 + kotak bar), sedangkan kolom No/Kegiatan
+    berupa teks biasa di kirinya tanpa garis (template TOR Ditjen/BMN/Layanan Umum). Sebelumnya hanya kisi kosong yang terbaca sebagai tabel
+    dan kegiatan menjadi paragraf terpisah, sehingga tidak bisa dijadikan tabel "Bulan ke-". Kisi seperti itu + baris teks bernomor di kirinya
+    disusun ulang menjadi SATU tabel jadwal: No | Kegiatan | 1..12; sel bulan aktif = warna tampilan halaman pada pita baris tiap kegiatan.
+    Kolom bulan diambil dari posisi label (kisi yang garisnya terpotong tetap lengkap)."""
+    if ctx.ocr_info is not None: return tables
+    out = []
+    for tb in tables:
+        try: nb = _gantt_one(ctx, tb)
+        except Exception as e:
+            nb = None; ctx.debug.append(f"jadwal mengambang: gagal ({e!r})")
+        out.append(nb or tb)
+    return out
+
+
 def _process_body(ctx: PageCtx, carry: Optional[Block] = None) -> List[Tuple[float, Block]]:
     """Badan pipeline Tier 0 (tabel → figure → tanda tangan → teks). Dipakai halaman native dan halaman scan hasil OCR (ctx.page = OcrPage)."""
     page = ctx.page
@@ -3999,6 +5020,8 @@ def _process_body(ctx: PageCtx, carry: Optional[Block] = None) -> List[Tuple[flo
     if carry is not None and not any(b.type == "table" and b.bbox[1] < 0.25 * ctx.H for b in tb_blocks):
         cb = continuation_table(ctx, carry)                   # tabel yang berlanjut ke halaman ini tanpa garis
         if cb is not None: tb_blocks.append(cb); areas.append(cb.bbox); ctx.debug.append("tabel lanjutan tanpa garis dari halaman sebelumnya")
+    tb_blocks = rebuild_floating_gantt(ctx, tb_blocks)          # v23.4: kisi bulan bergaris + kegiatan teks di kiri → satu tabel jadwal
+    areas = areas + [b.bbox for b in tb_blocks if b.meta.get("method") == "gantt_rebuild"]
     cands, fnotes = detect_figures(ctx, areas)
     for n in fnotes: ctx.warn(n)
     ctx.acct = {"words": len(ctx.words), "in_figures": 0, "in_signatures": 0, "masked": 0, **({"text_images": ctx.text_images} if ctx.text_images else {})}
@@ -4006,7 +5029,7 @@ def _process_body(ctx: PageCtx, carry: Optional[Block] = None) -> List[Tuple[flo
     figs, bg_figs = split_text_regions(ctx, figs)              # figure berisi prosa → latar; teksnya tetap mengalir sebagai paragraf
     if not CFG.get("vector_figures") and ctx.ocr_info is None: bg_figs = [f for f in bg_figs if f.meta.get("_src") != "vector"]   # latar vektor bukan figure
     figs, sigs = detect_signatures(ctx, figs, cell_figs)       # sebelum absorb label: label/nama/NIP di sekitar tanda tangan TIDAK disembunyikan
-    sigs = sigs + detect_unsigned_slots(ctx, sigs, figs)       # blok penanda tangan tanpa tanda tangan
+    sigs = sigs + detect_unsigned_slots(ctx, sigs, figs, tb_blocks)   # blok penanda tangan tanpa tanda tangan / slot tersamar (v23.4)
     finalize_figures(ctx, figs, sigs)
     lines = words_to_lines([w for w in ctx.words if not w["used"]])
     lines = absorb_labels_and_captions(ctx, figs, lines)
@@ -4092,7 +5115,8 @@ def extract_pdf(path, out_dir: str = "output_json", write: bool = True, debug: b
                                                                and any(bb_inter_area(b.bbox, f) > 0.2 * min(bb_area(b.bbox), bb_area(f)) for f in dfs))]
                 items.sort(key=lambda x: (round(x[0], 1), x[1].bbox[0] if x[1].bbox else 0))
                 blocks.extend(b for _, b in items)
-                body = [b for _, b in items if not (b.type in ("paragraph", "heading") and b.meta.get("zone"))]
+                body = [b for _, b in items if not (b.type in ("paragraph", "heading") and b.meta.get("zone"))
+                        and not (b.type == "paragraph" and PAGE_NUM_RE.match(b.text or "") and b.bbox and b.bbox[1] > 0.7 * ctx.H)]   # v23.5: nomor halaman
                 carry = body[-1] if (body and body[-1].type == "table" and body[-1].bbox[3] / ctx.H >= CFG["carry_min_bottom"]) else None
                 pages_info[i + 1] = {"page": i + 1, "width": round(ctx.W, 1), "height": round(ctx.H, 1),
                                      "kind": ctx.page_kind, "warnings": ctx.warnings,
@@ -4102,7 +5126,7 @@ def extract_pdf(path, out_dir: str = "output_json", write: bool = True, debug: b
                                      **({"debug": ctx.debug} if debug else {})}
     finally:
         pdfium_doc.close()
-    blocks, running = remove_running_margins(blocks, n_pages)
+    blocks, running = remove_running_margins(blocks, n_pages, pages_info)
     blocks = classify_and_merge_text(blocks)
     blocks = tte_text_signatures(blocks)
     blocks = link_orphan_captions(blocks, pages_info)
@@ -4434,7 +5458,9 @@ def json_to_html(src, out_html=None, base_dir=None, embed_images: bool = True, t
 # `CFG["llm_keys"] = LLM_KEYS_LENGKAP`.
 # - Paragraf satu section digabung (ENTER antar paragraf; paragraf terpotong halaman disambung spasi); formulir → `Label: Nilai`.
 # - Tabel → markdown (`pandas.read_html` + `to_markdown`); header bertingkat digabung `2026 / 1`; baris baru di sel → `<br>`.
-# - Tabel jadwal (kolom 1..12 / Jan..Des, sel waktu berwarna/bertanda) → kolom non-waktu + `Bulan ke (2026)` berisi bulan aktif; beberapa tahun → satu kolom per tahun.
+# - Tabel jadwal (kolom 1..12 / Jan..Des / B1.. / TW I.., sel waktu berwarna/bertanda) → SEMUA kolom non-waktu + `Bulan ke- (2026)` berisi bulan aktif
+#   (`Minggu ke-`, `Triwulan ke-`, atau `Bulan` bila labelnya nama bulan); beberapa tahun → satu kolom per tahun. Baris label bulan dicari di beberapa
+#   baris teratas (tidak harus header hasil deteksi); header berulang dilewati; progres "X 10%" ikut ditulis.
 #   Warna sel yang tidak terbaca sebagai rect diambil dari tampilan halaman.
 # - Tanda tangan → keberadaan saja `[Tanda tangan: …; Penanggung jawab: …; NIP: …]`; teks jabatan/nama/NIP di sekitarnya tidak disalin.
 # Fungsi bantu `_sig_notes`, `_kv_lines`, `_table_md` dipakai bersama oleh format LLM lama dan LLM2.
@@ -4443,20 +5469,43 @@ _MONTHS = {"jan": 1, "januari": 1, "january": 1, "feb": 2, "peb": 2, "februari":
            "apr": 4, "april": 4, "mei": 5, "may": 5, "jun": 6, "juni": 6, "june": 6, "jul": 7, "juli": 7, "july": 7, "agu": 8, "ags": 8, "agt": 8,
            "agus": 8, "agustus": 8, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9, "okt": 10, "oktober": 10, "oct": 10, "october": 10,
            "nov": 11, "nop": 11, "nopember": 11, "november": 11, "des": 12, "desember": 12, "dec": 12, "december": 12}
-ACTIVE_MARK_RE = re.compile(r"^\s*[vVxX√✓✔•●■▪*+]\s*$")
-_NL, _PIPE = "", ""                      # penanda sementara (karakter area pribadi Unicode) agar ENTER & '|' selamat melewati pandas
+ACTIVE_MARK_RE = re.compile(r"^\s*[vVxX√✓✔•●■▪*+]\s*(\(?\s*\d{1,3}(?:[.,]\d+)?\s*%\s*\)?)?\s*$")   # tanda aktif; boleh diikuti progres ("X 10%")
+_PCT_ONLY_RE = re.compile(r"^\s*\(?\s*\d{1,3}(?:[.,]\d+)?\s*%\s*\)?\s*$")                         # sel waktu berisi progres saja ("10%") = aktif
+_PCT_RE = re.compile(r"\d{1,3}(?:[.,]\d+)?\s*%")
+_NL, _PIPE = "", ""          # penanda sementara (karakter area pribadi Unicode) agar ENTER & '|' selamat melewati pandas
 
 
-_TIME_PREFIX_RE = re.compile(r"^(b|bl|bln|bulan|m|mg|mgg|minggu|w|wk|week|tw|triwulan|q|kuartal|s|smt|semester)\s*[-.]?\s*(\d{1,2}|[ivx]{1,4})$")
+_TIME_PREFIX_RE = re.compile(r"^(b|bl|bln|bulan|m|mg|mgg|minggu|w|wk|week|tw|triwulan|q|kuartal|s|smt|semester)(?:ke)?[-.]?(\d{1,2}|[ivx]{1,4})$")
+_TIME_UNIT = {"b": "bulan", "bl": "bulan", "bln": "bulan", "bulan": "bulan", "m": "m", "mg": "minggu", "mgg": "minggu", "minggu": "minggu",
+              "w": "minggu", "wk": "minggu", "week": "minggu", "tw": "triwulan", "triwulan": "triwulan", "q": "triwulan", "kuartal": "triwulan",
+              "s": "semester", "smt": "semester", "semester": "semester"}
+_ROMAN_SMALL = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10, "xi": 11, "xii": 12}
+_TL_UNIT_HEAD = {"bulan": "Bulan ke-", "m": "Bulan ke-", "num": "Bulan ke-", "minggu": "Minggu ke-", "triwulan": "Triwulan ke-",
+                 "semester": "Semester ke-", "month": "Bulan"}
+_TL_CUE_RE = re.compile(r"\b(bulan|minggu|pekan|triwulan|semester|jadwal|waktu|tahun|month|week)\b", re.I)
+_TL_YEAR_RE = re.compile(r"(?<![\d.,])((?:19|20)\d{2})(?![\d.,])")
+
+
+def _time_label(text: str):
+    """Label kolom waktu → (nomor, jenis) atau None. jenis: "num" (1..53), "month" (Jan..Des, nomor = bulan kalender), atau satuan dari awalan
+    (B1/Bln 2 → "bulan", M3 → "m", Minggu 4/W2 → "minggu", TW I/Q2 → "triwulan", S1 → "semester"). Spasi di dalam label diabaikan
+    ("Ja n", "Fe b" — huruf terpisah di sel sempit; "Bulan ke-3")."""
+    t = re.sub(r"\s+", "", (text or "").lower()).rstrip(".").rstrip("-")
+    if not t: return None
+    if re.fullmatch(r"\d{1,2}", t) and 1 <= int(t) <= 53: return int(t), "num"
+    if t in _MONTHS: return _MONTHS[t], "month"
+    if t in _ROMAN_SMALL: return _ROMAN_SMALL[t], "num"                   # v23.7: minggu/triwulan berangka romawi (April: III, IV)
+    m = _TIME_PREFIX_RE.match(t)
+    if m:
+        v = m.group(2); n = int(v) if v.isdigit() else _ROMAN_SMALL.get(v)
+        if n: return n, _TIME_UNIT[m.group(1)]
+    return None
 
 
 def _time_key(text: str):
-    """Label kolom waktu: 1..53, nama/singkatan bulan, atau berawalan satuan waktu (B1, Bln 2, M3, Minggu 4, TW I, Q2, ...)."""
-    t = (text or "").strip().lower().rstrip(".")
-    if re.fullmatch(r"\d{1,2}", t) and 1 <= int(t) <= 53: return int(t)
-    if t in _MONTHS: return _MONTHS[t]
-    m = _TIME_PREFIX_RE.match(t)
-    return m.group(2) if m else None
+    """Label kolom waktu: 1..53, nama/singkatan bulan, atau berawalan satuan waktu (B1, Bln 2, M3, Minggu 4, TW I, Q2, ...). None bila bukan."""
+    x = _time_label(text)
+    return x[0] if x else None
 
 
 def _grid(t: dict):
@@ -4480,40 +5529,143 @@ def _header_labels(t: dict, G) -> List[str]:
     return out
 
 
-def timeline_info(t: dict, why: Optional[List[str]] = None) -> Optional[dict]:
-    """Tabel jadwal? → {a, b, labels, parent}: kolom waktu [a, b) = deret >= 3 kolom berlabel 1..53 / nama bulan pada baris header terbawah,
-    sel datanya hanya warna atau tanda (✓, v, x, •) dan minimal satu sel aktif. None bila bukan tabel jadwal.
-    `why` (list) diisi alasan penolakan — hanya posisi sel, tanpa teks dokumen (aman dikirim untuk diagnosis)."""
-    why = why if why is not None else []
-    hr = t.get("header_rows") or 0
-    if not hr or t["n_rows"] <= hr or t["n_cols"] < 4:
-        why.append("tanpa baris header" if not hr else "terlalu sedikit baris/kolom"); return None
-    G = _grid(t); m = t["n_cols"]
-    keys = [(_time_key(G[hr - 1][k]["text"]) if G[hr - 1][k] is not None and G[hr - 1][k].get("colspan", 1) == 1 else None) for k in range(m)]
+_MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+
+
+def _tl_run(G, r: int, m: int) -> Tuple[int, int, list]:
+    """Deret label waktu terpanjang pada baris r (sel colspan 1, jenis label sama, nomor berurutan) → (a, b, label) dengan kolom [a, b)."""
+    labs = []
+    for k in range(m):
+        c = G[r][k]; sp = c.get("colspan", 1) if c is not None else 1
+        # v23.7: label yang melebar 2–3 kolom (garis header & badan tidak segaris) berlaku untuk setiap kolom yang ditutupnya
+        labs.append(_time_label(c["text"]) if c is not None and sp <= 3 and (c["c"] == k or sp > 1) else None)
+    for k in range(1, m - 1):                                            # v23.7: label KOSONG di tengah deret ("5 | _ | 7", tersamar) → diisi
+        c = G[r][k]
+        if (labs[k] is None and labs[k - 1] and labs[k + 1] and labs[k - 1][1] == labs[k + 1][1] and labs[k + 1][0] == labs[k - 1][0] + 2
+                and c is not None and c.get("colspan", 1) == 1 and not clean(c.get("text") or "")):
+            labs[k] = (labs[k - 1][0] + 1, labs[k - 1][1])
     best, i = (0, 0), 0
     while i < m:
-        if keys[i] is None: i += 1; continue
-        j = i
-        while j < m and keys[j] is not None: j += 1
+        if labs[i] is None: i += 1; continue
+        j = i + 1
+        while j < m and labs[j] is not None and labs[j][1] == labs[i][1]: j += 1
         if j - i > best[1] - best[0]: best = (i, j)
         i = j
     a, b = best
-    if b - a < 3: why.append("header terbawah tanpa deret >= 3 label waktu (1..53 / nama bulan)"); return None
-    any_on = False
-    for r in range(hr, t["n_rows"]):
+    run = labs[a:b]
+    if b - a >= 2:                                                       # nomor harus berurutan: 1,2,3 / Jan,Feb / 1..12,1..12 (beberapa tahun)
+        nums = [x[0] for x in run]; month = run[0][1] == "month"
+        good = sum(1 for p, q in zip(nums, nums[1:]) if q == p + 1 or (month and p == 12 and q == 1) or (q == 1 and p >= 4))
+        periodic = any(len(nums) >= 2 * P and all(nums[i] == nums[i - P] for i in range(P, len(nums)))
+                       and all(q > p for p, q in zip(nums[:P], nums[1:P])) for P in range(2, 7))      # minggu di bawah bulan: 2,4 | 2,4 | …
+        if good < 0.75 * (len(nums) - 1) and not periodic: return 0, 0, []
+    return a, b, run
+
+
+def _mark_norm(txt: str) -> str:
+    """Angka progres yang ditulis menurun di sel sempit ("X\\n1\\n0\\n%" → "X 1 0 %") dirapatkan menjadi "X 10%"."""
+    return re.sub(r"(?<=\d)\s+(?=[\d%])", "", (txt or "").replace("\n", " "))
+
+
+def _active_text(txt: str) -> bool:
+    t = _mark_norm(txt)
+    return bool(t) and bool(ACTIVE_MARK_RE.match(t) or _PCT_ONLY_RE.match(t))
+
+
+def timeline_info(t: dict, why: Optional[List[str]] = None) -> Optional[dict]:
+    """Tabel jadwal? → info kolom waktu, atau None. Baris label waktu (kr) dicari di beberapa baris teratas — tidak harus baris header
+    terbawah hasil deteksi (header bisa tidak terdeteksi, label bulan bisa jatuh ke badan tabel, atau baris kelompok ikut terbaca sebagai header):
+    deret >= 3 kolom berlabel 1..53 / nama bulan / B1, M2, TW I (>= 2 bila ada kata "bulan"/"minggu"/... di header), nomor berurutan.
+    Header yang berulang (tabel terpotong halaman) dilewati. Sel data kolom waktu hanya boleh warna, tanda (✓, v, x, •, "X 10%"), catatan
+    selebar >= 2 kolom, atau baris kelompok; minimal satu sel aktif.
+    Return {a, b, kr, label_rows, body_start, skip_rows, labels, names, unit, parents, bars}. `why` (list) diisi alasan penolakan — hanya posisi
+    sel, tanpa teks dokumen (aman dikirim untuk diagnosis)."""
+    why = why if why is not None else []
+    n, m = t["n_rows"], t["n_cols"]; hr = t.get("header_rows") or 0
+    if n < 2 or m < 3:
+        why.append("terlalu sedikit baris/kolom"); return None
+    G = _grid(t)
+    lim = min(n - 1, max(hr, 1) + 3)
+    kr, a, b, run = None, 0, 0, []
+    for r in range(lim):
+        ra, rb, rr = _tl_run(G, r, m)
+        if rb - ra < 2: continue
+        if rb - ra == 2:                                                 # hanya 2 kolom waktu: perlu kata waktu di header ("Bulan ke", "Minggu")
+            cue = any(_TL_CUE_RE.search((G[q][k] or {}).get("text") or "") for q in range(r + 1) for k in range(m))
+            if not cue: continue
+        kr, a, b, run = r, ra, rb, rr; break
+    if kr is None:
+        why.append("tidak ada baris berlabel waktu (deret >= 3 label 1..53 / nama bulan) di baris teratas"); return None
+    for r in range(kr + 1, min(n - 1, kr + 4)):                          # header berulang (tabel terpotong halaman): pakai baris label terakhir
+        ra, rb, _ = _tl_run(G, r, m)
+        if (ra, rb) == (a, b) and all(not _time_on_basic(G[q][k]) for q in range(kr + 1, r) for k in range(a, b)): kr = r
+    def overlaps_time(c): return c["c"] < b and c["c"] + c.get("colspan", 1) > a
+    mixed = kr > 0 and any(                                              # baris label waktu yang juga memuat isi (judul kelompok / kegiatan pertama)
+        G[kr][k] is not None and G[kr][k]["r"] == kr and G[kr][k]["c"] == k and clean(G[kr][k]["text"])
+        and G[kr - 1][k] is not None and G[kr - 1][k] is not G[kr][k] and not overlaps_time(G[kr - 1][k])
+        for k in range(m) if not (a <= k < b))
+    body_start = kr if mixed else kr + 1
+    skip = set()
+    for r in range(kr + 1, n):                                           # header yang muncul lagi di badan tabel
+        ra, rb, _ = _tl_run(G, r, m)
+        if (ra, rb) == (a, b): skip.add(r)
+    data_rows = [r for r in range(body_start, n) if r not in skip and not (mixed and r == kr)]
+    if not data_rows:
+        why.append("tanpa baris data"); return None
+    for r in data_rows:
         for k in range(a, b):
             c = G[r][k]
-            if c is None: continue
-            if c["text"] and not ACTIVE_MARK_RE.match(c["text"]) and not _time_note(c, a, b) and not _time_span(c, a):
+            if c is None or c["r"] < body_start: continue
+            if c["text"] and not _active_text(c["text"]) and not _time_note(c, a, b) and not _time_span(c, a):
                 why.append(f"sel waktu baris {r} kolom {k} berisi teks biasa"); return None   # teks biasa di SATU sel waktu → bukan jadwal
-        any_on = any_on or any(_time_on(G, r, k, a, b) for k in range(a, b))
-    if not any_on: why.append("tidak ada sel waktu aktif (tanpa warna/tanda) — arsiran mungkin tidak terbaca"); return None
-    parents = []
-    if hr >= 2:
+    bars = set()                                                         # warna yang terbukti bar: muncul berdampingan dgn sel waktu putih di baris yang sama
+    for r in data_rows:
+        fs = []
         for k in range(a, b):
-            c = G[hr - 2][k]; txt = clean((c or {}).get("text", ""))
-            parents.append(txt)
-    return {"a": a, "b": b, "labels": [clean(G[hr - 1][k]["text"]) for k in range(a, b)], "parents": parents}
+            c = G[r][k]
+            if c is None or _time_span(c, a): continue
+            f = c.get("fill"); fs.append(None if (not f or is_white(f)) else f)
+        if None in fs: bars |= {f for f in fs if f}
+    if not any(_time_on(G, r, k, a, b, bars) for r in data_rows for k in range(a, b)):
+        why.append("tidak ada sel waktu aktif (tanpa warna/tanda) — arsiran mungkin tidak terbaca"); return None
+    parents = []
+    for k in range(a, b):                                                # teks di atas label waktu (terdekat dulu): tahun / "Bulan ke" / "Minggu"
+        ps = []
+        for r in range(kr - 1, -1, -1):
+            c = G[r][k]
+            if c is None: continue
+            tx = clean(c["text"]).replace("\n", " ")
+            if tx and tx not in ps and (_time_label(tx) is None or c.get("colspan", 1) > 1): ps.append(tx)   # label berulang (colspan 1) bukan induk
+        parents.append(ps)
+    kinds = {x[1] for x in run}; kind = run[0][1] if len(kinds) == 1 else "num"
+    cue_txt = " ".join(p for ps in parents for p in ps).lower()
+    unit = _TL_UNIT_HEAD.get(kind, "Bulan ke-")
+    if kind in ("num", "m"):
+        if re.search(r"minggu|pekan|week", cue_txt) and not re.search(r"\bbulan\b", cue_txt): unit = "Minggu ke-"
+        elif re.search(r"triwulan|kuartal|quarter|\btw\b", cue_txt): unit = "Triwulan ke-"
+        elif re.search(r"semester", cue_txt): unit = "Semester ke-"
+        elif kind == "m" and max(x[0] for x in run) > 12: unit = "Minggu ke-"   # v23.7: M12 (2026) + M1–M12 (2027) = bulan
+    labels = [clean(G[kr][k]["text"]) for k in range(a, b)]
+    names = [(re.sub(r"\s+", "", lb) or _MONTH_ABBR[(x[0] - 1) % 12]) if x[1] == "month" else str(x[0]) for lb, x in zip(labels, run)]
+    # v23.8: garis vertikal header dan badan tabel TIDAK sejajar, berbeda per pita baris (header 12 kolom, baris A–C 12 kolom bergeser, baris D
+    # 12 kolom seragam; potongan halaman berikutnya dipetakan ke kolom halaman ini) → grid gabungan berisi kolom-kolom campuran dan pembacaan
+    # per posisi-x bergeser. Bila baris-baris data memakai >= 2 POLA kolom yang masing-masing tepat N sel waktu (N = jumlah label), sel ke-k di
+    # setiap baris itu = label ke-k (urutan). Tabel yang badannya satu pola tetap dibaca per posisi-x.
+    uniq = list(dict.fromkeys(names)); pats: Dict[int, tuple] = {}
+    for r in data_rows:
+        cs: list = []
+        for k in range(a, b):
+            c = G[r][k]
+            if c is None or c["c"] < a or c["c"] + c.get("colspan", 1) > b: cs = []; break
+            if not cs or cs[-1] is not c: cs.append(c)
+        if cs and len(cs) == len(uniq): pats[r] = tuple(c["c"] for c in cs)
+    ord_rows: Dict[int, Dict[int, int]] = {}
+    if len(uniq) >= 3 and len(set(pats.values())) >= 2:
+        rep_col = {lab: a + names.index(lab) for lab in uniq}
+        for r, st in pats.items():
+            ord_rows[r] = {k: rep_col[uniq[bisect.bisect_right(list(st), k) - 1]] for k in range(a, b)}
+    return {"a": a, "b": b, "kr": kr, "label_rows": list(range(kr if mixed else kr + 1)), "body_start": body_start, "skip_rows": sorted(skip),
+            "mixed": mixed, "labels": labels, "names": names, "unit": unit, "parents": parents, "bars": sorted(bars), "ord_rows": ord_rows}
 
 
 def _time_note(c: dict, a: int, b: int) -> bool:
@@ -4527,16 +5679,24 @@ def _time_span(c: dict, a: int) -> bool:
     return c["c"] < a < c["c"] + c.get("colspan", 1)
 
 
-def _time_on(G, r: int, k: int, a: int, b: int) -> bool:
-    """Sel waktu aktif: berwarna (bukan putih, bukan warna latar baris itu) atau bertanda ✓/v/x."""
+def _time_on_basic(c: Optional[dict]) -> bool:
+    """Sel tampak aktif tanpa konteks baris (tanda atau warna) — dipakai untuk memeriksa baris di antara header berulang."""
+    return c is not None and (_active_text(c.get("text") or "") or not is_white(c.get("fill")))
+
+
+def _time_on(G, r: int, k: int, a: int, b: int, bars=None) -> bool:
+    """Sel waktu aktif: bertanda ✓/v/x/"X 10%", atau berwarna (bukan putih). Warna yang sama dengan latar sel berteks di baris itu (baris
+    zebra / baris kelompok berwarna penuh) hanya aktif bila warna itu terbukti dipakai sebagai bar di tabel ini (`bars`: muncul bersama sel waktu
+    putih di satu baris) — mis. kegiatan berlatar hijau muda dengan bar hijau muda yang sama. Catatan selebar beberapa kolom aktif bila berwarna."""
     c = G[r][k]
     if c is None: return False
-    if c["text"] and ACTIVE_MARK_RE.match(c["text"]): return True
-    if _time_note(c, a, b) or _time_span(c, a): return False                       # sel catatan / baris kelompok bukan bar
+    if _active_text(c["text"]): return True
+    if _time_span(c, a): return False                                               # baris kelompok bukan bar
     f = c.get("fill")
     if not f or is_white(f): return False
     row_bg = {(G[r][j] or {}).get("fill") for j in range(len(G[r])) if not (a <= j < b) and G[r][j] is not None and G[r][j].get("text")}
-    return f not in row_bg                                                          # baris berlatar (zebra) bukan bar jadwal
+    if f in row_bg: return bars is not None and f in bars                           # baris berlatar (zebra) bukan bar jadwal
+    return True
 
 
 def _md_from_rows(header: List[str], rows: List[List[str]]) -> str:
@@ -4560,6 +5720,13 @@ def _cell_md_text(c: Optional[dict], notes: Dict[Tuple[int, int], str]) -> str:
     if note: txt = (txt + " " if txt else "") + note
     elif not txt and c.get("assets"): txt = "[gambar]"
     return txt
+
+
+def _md_cont(prev: str, t: str) -> bool:
+    """Teks `t` = lanjutan kalimat `prev` di sel yang sama (huruf kecil di awal, atau `prev` berakhir koma / tanda hubung / kata sambung)."""
+    p = (prev or "").rstrip()
+    if not p or LIST_START.match(t): return False
+    return t[:1].islower() or p.endswith((",", "-", "/", "(")) or bool(re.search(r"\b(dan|atau|yang|di|ke|dari|untuk|dengan)$", p, re.I))
 
 
 def table_to_markdown(t: dict, notes: Optional[Dict[Tuple[int, int], str]] = None) -> str:
@@ -4588,6 +5755,17 @@ def table_to_markdown(t: dict, notes: Optional[Dict[Tuple[int, int], str]] = Non
         for k in range(m):
             c = G[r][k]
             if c is not None and k != c["c"] and c.get("colspan", 1) > 1: vals[r][k] = ""
+            elif c is not None and hr <= c["r"] < r: vals[r][k] = ""                   # v23.7: rowspan di badan: tulis sekali (baris pertamanya)
+    keep: List[int] = []                                                            # v23.7: sub-baris sel ber-rowspan yang hanya berisi LANJUTAN
+    for r in range(len(vals)):                                                      # kalimat (potongan pergantian halaman / baris sel) → digabung
+        if r >= hr and r < n and keep and keep[-1] >= hr and any(G[r][k] is not None and G[r][k]["r"] < r for k in range(m)):
+            pr = keep[-1]; txt = [(k, vals[r][k].strip()) for k in range(m) if vals[r][k].strip()]
+            if all(_md_cont(vals[pr][k], t) for k, t in txt):
+                for k, t in txt: vals[pr][k] = (vals[pr][k].rstrip() + ("" if vals[pr][k].rstrip().endswith(("-", "/")) else " ") + t).strip()
+                continue
+        if r >= hr and not any(v.strip() for v in vals[r]): continue                # baris kosong total
+        keep.append(r)
+    vals = [vals[r] for r in keep]
     if hr:
         header = []
         for k in range(m):
@@ -4602,49 +5780,99 @@ def table_to_markdown(t: dict, notes: Optional[Dict[Tuple[int, int], str]] = Non
     return _md_from_rows(header, body)
 
 
+def _tl_time_columns(info: dict) -> List[Tuple[str, set]]:
+    """Kolom waktu ringkasan: [(judul, {kolom})]. Satu tahun / tanpa tahun → satu kolom "Bulan ke- (2026)"; beberapa tahun (2026 | 2027) →
+    satu kolom per tahun; induk berbeda yang bukan tahun (mis. Jan | Feb di atas M1..M4) → satu kolom "Waktu" berlabel "Jan 1, Jan 2, …"."""
+    a, b, unit = info["a"], info["b"], info["unit"]
+    def year_of(ps):
+        for p in ps:                                                                 # induk terdekat dulu; rentang "2025 – 2029" bukan tahun
+            ys = set(_TL_YEAR_RE.findall(p))
+            if len(ys) == 1: return ys.pop()
+            if len(ys) > 1: return None
+        return None
+    years = [year_of(ps) for ps in info["parents"]]
+    for i in range(len(years)):                                                      # kolom tanpa tahun ikut tahun kolom sebelumnya
+        if years[i] is None and i > 0: years[i] = years[i - 1]
+    distinct = list(dict.fromkeys(y for y in years if y))
+    if len(distinct) > 1:
+        return [(f"{unit} ({y})", {a + i for i in range(b - a) if years[i] == y}) for y in distinct]
+    near = [ps[0] if ps else "" for ps in info["parents"]]
+    if len(set(near)) > 1 and all(near) and not distinct:                           # minggu di bawah bulan: dirangkum per bulan
+        pk = {(_time_label(x) or (None, None))[1] for x in near}
+        head = "Bulan" if pk == {"month"} else ("Bulan ke-" if pk <= {"bulan", "num", "m"} else "Waktu")
+        return [(head, set(range(a, b)), "grouped")]
+    return [(f"{unit} ({distinct[0]})" if distinct else unit, set(range(a, b)))]
+
+
 def timeline_to_markdown(t: dict, info: dict, notes: Optional[Dict[Tuple[int, int], str]] = None) -> str:
-    """Tabel jadwal ringkas: kolom non-waktu apa adanya + satu kolom waktu berisi label bulan/minggu yang aktif. Sub-baris kegiatan (sel kegiatan
-    ber-rowspan) digabung; sel catatan selebar beberapa bulan (mis. angka anggaran) ditulis di bawah daftar bulan (dipisah <br>)."""
-    notes_map = notes or {}; G = _grid(t); hr = t["header_rows"]; a, b = info["a"], info["b"]; m = t["n_cols"]
-    labels = _header_labels(t, G)
-    keep = [k for k in range(m) if not (a <= k < b) and all(G[r][k] is None or G[r][k]["c"] == k for r in range(hr))]
-    par = [p for p in dict.fromkeys(info["parents"]) if p]
-    lab = info["labels"]
-    years = info["parents"]
-    if len(par) <= 1:
-        names = lab; p = par[0] if par else ""; numeric = all(re.fullmatch(r"\d{1,2}", x) for x in lab)
-        if re.fullmatch(r"\d{4}", p): head = f"Bulan ke ({p})" if numeric else f"Bulan ({p})"      # induk = tahun
-        elif p: head = p                                                                   # induk = "Bulan", "Waktu Pelaksanaan", ...
-        else: head = "Bulan ke" if numeric else ("Bulan" if all(x.lower().rstrip(".") in _MONTHS for x in lab) else "Waktu")
-        tcols = [(head, set(range(a, b)))]
-    elif all(re.fullmatch(r"\d{4}", y or "") for y in years):                          # beberapa tahun (2026 | 2027): satu kolom per tahun
-        numeric = all(re.fullmatch(r"\d{1,2}", x) for x in lab); names = lab
-        tcols = [(f"Bulan ke ({y})" if numeric else f"Bulan ({y})", {a + i for i in range(len(lab)) if years[i] == y}) for y in par]
-    else:                                                                            # induk berbeda (mis. bulan | minggu)
-        names = [f"{years[i]} {lab[i]}".strip() for i in range(len(lab))]; tcols = [("Waktu", set(range(a, b)))]
-    header = [labels[k] for k in keep] + [h for h, _ks in tcols]
-    groups: List[dict] = []
-    for r in range(hr, t["n_rows"]):
-        refs = tuple(id(G[r][k]) for k in keep)
-        on = {k for k in range(a, b) if _time_on(G, r, k, a, b)}
-        notes = []
-        for k in range(a, b):
+    """Tabel jadwal ringkas: SEMUA kolom non-waktu (termasuk kolom di bawah judul header gabungan, mis. "Aktivitas" = huruf + uraian) + kolom
+    waktu "Bulan ke- (2026)" berisi nomor bulan aktif ("Minggu ke-", "Triwulan ke-", atau nama bulan bila labelnya nama bulan). Sub-baris
+    kegiatan (sel kegiatan ber-rowspan) digabung; catatan selebar beberapa bulan (mis. angka anggaran) dan progres ("X 10%") ikut ditulis."""
+    notes_map = notes or {}; G = _grid(t); a, b, m = info["a"], info["b"], t["n_cols"]
+    lab_rows, body_start, skip = info["label_rows"], info["body_start"], set(info.get("skip_rows") or [])
+    bars = set(info.get("bars") or [])
+    names = info.get("names") or info["labels"]
+    tcols = _tl_time_columns(info)
+    grouped = bool(tcols) and len(tcols[0]) > 2                                       # minggu di bawah bulan ("Bulan 1" | 1 2 3 4, "Jan" | 2 4)
+    def par_name(i):
+        p = (info["parents"][i] or [""])[0]; x = _time_label(p)
+        if x and x[1] == "month": return re.sub(r"\s+", "", p)
+        return str(x[0]) if x else p
+    def grouped_text(on_cols):
+        out, seen = [], []
+        for i in range(len(names)):
+            g = par_name(i)
+            if g in seen: continue
+            seen.append(g); cols = [j for j in range(len(names)) if par_name(j) == g]; act = [j for j in cols if a + j in on_cols]
+            if act: out.append(g if len(act) == len(cols) else f"{g} (minggu {', '.join(names[j] for j in act)})")
+        return ", ".join(out)
+    title_rows = [r for r in lab_rows if G[r][0] is not None and G[r][0]["c"] == 0 and G[r][0].get("colspan", 1) >= m]   # v23.8: judul
+    caption = " / ".join(clean(G[r][0]["text"]).replace("\n", " ") for r in title_rows if clean(G[r][0]["text"]))       # selebar tabel
+    def head_of(k):
+        parts = []
+        for r in lab_rows:
+            if r in title_rows: continue
             c = G[r][k]
-            if c is not None and c["r"] == r and c["c"] == k and _time_note(c, a, b): notes.append(c["text"].replace("|", _PIPE).replace("\n", " "))
-        if groups and refs == groups[-1]["refs"]:                                   # sub-baris dari sel ber-rowspan yang sama: satu baris ringkasan
-            groups[-1]["on"] |= on; groups[-1]["notes"] += notes; continue
+            if c is None or c["c"] != k or (a <= c["c"] < b): continue             # judul gabungan ditulis sekali (di kolom pertamanya)
+            tx = clean(c["text"]).replace("\n", " ")
+            if tx and tx not in parts: parts.append(tx)
+        return " / ".join(parts)
+    body_rows = [r for r in range(body_start, t["n_rows"]) if r not in skip]
+    def has_body_text(k): return any(G[r][k] is not None and G[r][k]["r"] >= body_start and clean(G[r][k]["text"]) for r in body_rows)
+    keep = [k for k in range(m) if not (a <= k < b) and (head_of(k) or has_body_text(k))]
+    header = [head_of(k) for k in keep] + [t[0] for t in tcols]
+    groups: List[dict] = []
+    for r in body_rows:
+        label_row = info.get("mixed") and r == info["kr"]
+        refs = tuple(id(G[r][k]) for k in keep)
+        on, sub_notes = {}, []
+        if not label_row:
+            for k in range(a, b):
+                if not _time_on(G, r, k, a, b, bars): continue
+                c = G[r][k]; pct = _PCT_RE.search(_mark_norm(c["text"])) if c is not None and _active_text(c["text"] or "") else None
+                kk = (info.get("ord_rows") or {}).get(r, {}).get(k, k)               # v23.8: tabel tak sejajar → label per urutan sel
+                on[kk] = on.get(kk) or (pct.group(0).replace(" ", "") if pct else "")
+            for k in range(a, b):
+                c = G[r][k]
+                if c is not None and c["r"] == r and c["c"] == k and _time_note(c, a, b): sub_notes.append(c["text"].replace("|", _PIPE).replace("\n", " "))
+        if groups and refs == groups[-1]["refs"] and not label_row:                 # sub-baris dari sel ber-rowspan yang sama: satu baris ringkasan
+            for k, v in on.items(): groups[-1]["on"][k] = groups[-1]["on"].get(k) or v
+            groups[-1]["notes"] += sub_notes; continue
         row, seen = [], set()
         for k in keep:                                                              # sel gabungan ditulis SEKALI: rowspan di baris pertamanya,
             c = G[r][k]                                                             # colspan / baris kelompok di kolom pertamanya (mengikuti tabel asli)
             if c is None or id(c) in seen or c["r"] != r: row.append(""); continue
             seen.add(id(c)); row.append(_cell_md_text(c, notes_map))
-        groups.append({"refs": refs, "row": row, "on": on, "notes": notes})
+        groups.append({"refs": refs, "row": row, "on": on, "notes": sub_notes})
     body = []
     for g in groups:                                                                # bulan aktif per kolom waktu, lalu catatan sub-baris di kolom terakhir
-        cols = [", ".join(names[k - a] for k in sorted(g["on"] & ks)) for _h, ks in tcols]
+        if grouped: cols = [grouped_text(set(g["on"]))]
+        else: cols = [", ".join(dict.fromkeys(names[k - a] + (f" ({g['on'][k]})" if g["on"][k] else "") for k in sorted(set(g["on"]) & t[1]))) for t in tcols]
         if g["notes"]: cols[-1] = _NL.join(([cols[-1]] if cols[-1] else []) + g["notes"])
+        if not any(x.strip() for x in g["row"]) and not any(cols): continue          # baris kosong total
         body.append(g["row"] + cols)
-    return _md_from_rows(header, body)
+    md = _md_from_rows(header, body)
+    return (caption.replace("|", "\\|") + "\n\n" + md) if caption else md
 
 
 SIG_KIND_ID = {"handwritten": "tulis tangan", "masked": "disamarkan", "electronic_qr": "elektronik (QR)", "electronic_text": "elektronik",
@@ -4950,23 +6178,24 @@ def llm_to_html(src, out_html=None, title: Optional[str] = None, show: bool = Fa
 
 _CK_LABEL = [   # key, pertanyaan, pola label (dicocokkan utuh pada label yang sudah dinormalisasi)
     ("kementerian_lembaga", "Kementerian/Lembaga", r"kementerian(\s+negara)?\s*/\s*lembaga|k\s*/\s*l|kementerian|lembaga"),
-    ("unit_eselon", "Unit Eselon I/II", r"(unit\s+(kerja\s+)?)?eselon\s*(i{1,2}|1|2)(\s*(/|dan)\s*(i{1,2}|1|2))?|unit\s+eselon|unit\s+organisasi(\s+eselon\s*(i{1,2}|1|2))?"),
+    ("unit_eselon", "Unit Eselon I/II", r"(unit\s+(kerja\s+)?)?eselon\s*(i{1,2}|1|2)(\s*(/|dan)\s*(i{1,2}|1|2))?(\s*/\s*(satker|upt|satuan\s+kerja))*|unit\s+eselon|unit\s+organisasi(\s+eselon\s*(i{1,2}|1|2))?"),
     ("program", "Program", r"(nama\s+)?program"),
     ("sasaran_program", "Sasaran Program", r"sasaran\s+program"),
     ("indikator_kinerja_program", "Indikator Kinerja Program", r"indikator\s+kinerja\s+program|ikp"),
     ("kegiatan", "Kegiatan", r"(nama\s+)?kegiatan"),
     ("sasaran_kegiatan", "Sasaran Kegiatan", r"sasaran\s+kegiatan"),
     ("indikator_kinerja_kegiatan", "Indikator Kinerja Kegiatan", r"indikator\s+kinerja\s+kegiatan|ikk"),
-    ("klasifikasi_rincian_output", "Klasifikasi Rincian Output", r"klasifikasi\s+rincian\s+output|kro"),
-    ("rincian_output", "Rincian Output", r"rincian\s+output|ro"),
-    ("volume_rincian_output", "Volume Rincian Output", r"volume(\s+rincian)?\s+(output|keluaran)|volume\s+(ro|kro)"),
+    ("klasifikasi_rincian_output", "Klasifikasi Rincian Output", r"klasifikasi\s+rincian\s+output(\s+kode)?|kro"),
+    ("rincian_output", "Rincian Output", r"rincian\s+output(\s+kode)?|kode\s+(dan\s+nama\s+)?rincian\s+output|ro|"     # v23.6: "Rincian Output Kode"
+                                         r"keluaran\s*\(\s*(rincian\s+)?output\s*\)|keluaran\s*\(\s*ro\s*\)"),   # v23.4: "Keluaran (Output)"
+    ("volume_rincian_output", "Volume Rincian Output", r"volume(\s+rincian)?\s+(output|keluaran)|volume\s+(ro|kro)|volume\s+dan\s+alokasi(\s+dana)?"),
     ("satuan_rincian_output", "Satuan Rincian Output", r"satuan(\s+rincian)?\s+(output|keluaran)|satuan\s+(ro|kro)|satuan\s+ukur(an)?(\s+(output|keluaran))?"),
 ]
 _CK_SECTION = [   # key, nama, pola judul (awal judul), induk, pola sub-judul tambahan
     ("latar_belakang", "Latar Belakang", r"latar\s+belakang", None),
     ("dasar_hukum", "Dasar Hukum", r"dasar\s+hukum|landasan\s+hukum|dasar\s+pelaksanaan|acuan\s+hukum|dasar\s+peraturan", "latar_belakang"),
     ("gambaran_umum", "Gambaran Umum", r"gambaran\s+umum|uraian\s+(singkat|umum)|kondisi\s+(saat\s+ini|umum)|permasalahan", "latar_belakang"),
-    ("penerima_manfaat", "Penerima Manfaat", r"penerima\s+manfaat|sasaran\s+penerima(\s+manfaat)?", None),
+    ("penerima_manfaat", "Penerima Manfaat", r"penerima\s+manfaat|sasaran\s+penerima(\s+manfaat)?|manfaat(\s+\w+){0,2}\s+dan\s+penerima(\s+manfaat)?", None),
     ("strategi_pencapaian_keluaran", "Strategi Pencapaian Keluaran", r"strategi\s+pencapaian(\s+keluaran)?|strategi\s+pelaksanaan", None),
     ("metode_pelaksanaan", "Metode Pelaksanaan", r"metode\s+pelaksanaan|cara\s+pelaksanaan|mekanisme\s+pelaksanaan|metode\s+kegiatan", "strategi_pencapaian_keluaran"),
     ("tahapan_dan_waktu_pelaksanaan", "Tahapan dan Waktu Pelaksanaan",
@@ -4974,7 +6203,9 @@ _CK_SECTION = [   # key, nama, pola judul (awal judul), induk, pola sub-judul ta
      "strategi_pencapaian_keluaran"),
     ("kurun_waktu_pencapaian_keluaran", "Kurun Waktu Pencapaian Keluaran", r"kurun\s+waktu(\s+pencapaian(\s+keluaran)?)?|jangka\s+waktu(\s+pelaksanaan|\s+pencapaian)?|waktu\s+pencapaian(\s+keluaran)?", None),
     ("biaya_yang_diperlukan", "Biaya yang Diperlukan", r"biaya(\s+yang\s+diperlukan)?|(rincian\s+|rencana\s+)?anggaran(\s+biaya)?|rab|pembiayaan|sumber\s+(dana|pembiayaan)", None),
-    ("manajemen_risiko", "Manajemen Risiko", r"manajemen\s+ris[ie]ko|(analisis|mitigasi|identifikasi|pengelolaan)\s+ris[ie]ko|ris[ie]ko(\s+dan\s+mitigasi(nya)?)?", None),
+    ("manajemen_risiko", "Manajemen Risiko", r"ma?n[a-z]{0,3}j[ae]?m[ae]n\s+r[ie]s[ie]ko|(analisis|mitigasi|identifikasi|pengelolaan|penanganan)\s+r[ie]s[ie]ko|"
+     r"r[ie]s[ie]ko(\s+dan\s+mitigasi(nya)?)?|((program|project|proyek)\s+)?risks?(\s+(management|mitigation|register|analysis))?|manajemen\s+risk|"
+     r"(summary|ringkasan|rangkuman)\s+(ma?n[a-z]{0,3}j[ae]?m[ae]n\s+)?r[ie]s[ie]ko", None),   # v23.5: "Resiko", "Manjamen", "Program Risk"; v23.6: "Summary …"
 ]
 _CK_ORDER = ["kementerian_lembaga", "unit_eselon", "program", "sasaran_program", "indikator_kinerja_program", "kegiatan", "sasaran_kegiatan",
              "indikator_kinerja_kegiatan", "klasifikasi_rincian_output", "rincian_output", "volume_rincian_output", "satuan_rincian_output",
@@ -4988,7 +6219,7 @@ _CK_QUESTION = {**{k: f"Apakah di dalam TOR terdapat informasi {n}?" for k, n, _
                 "nip": "Apakah di dalam TOR terdapat informasi NIP?"}
 _CK_LABEL_RE = [(k, re.compile(rf"(?:{p})", re.I)) for k, _n, p in _CK_LABEL]
 _CK_SEC_RE = {k: re.compile(rf"^(?:{p})\b", re.I) for k, _n, p, _par in _CK_SECTION}
-_CK_NUM_PREFIX = re.compile(r"^\s*((\d{1,2}(\.\d{1,2})*|[ivxlc]{1,5}|[a-z])[.)]|[-•●▪*])\s*", re.I)
+_CK_NUM_PREFIX = re.compile(r"^\s*((\d{1,2}(\.\d{1,2})*|[ivxlc]{1,5}|[a-z])\s?[.)]|[-•●▪*])\s*", re.I)   # v23.6: "A . Latar Belakang"
 _CK_EMPTY = re.compile(r"^[\s\-–—_.…:/]*$|^(n/?a|tidak ada|belum ada|kosong|tbd|-+)$", re.I)
 _CK_REG_RE = re.compile(r"\b(undang[\s-]*undang|uu|peraturan\s+(pemerintah|presiden|menteri|daerah|kepala|badan|lembaga|direktur)|perpres|permen\w*|pmk|"
                         r"keputusan\s+(presiden|menteri|kepala|direktur)|keppres|kepmen\w*|instruksi\s+presiden|inpres|surat\s+edaran)\b[^.;\n]{0,80}?\b(nomor|no\.?)\s*\d+", re.I)
@@ -5002,6 +6233,8 @@ _CK_MONEY_RE = re.compile(r"\bRp\.?\s*\d|\b\d{1,3}(\.\d{3}){2,}(,\d+)?\b|\b(biay
 def _ck_norm_label(t: str) -> str:
     t = clean(t or "").replace("\n", " ").strip()
     t = _CK_NUM_PREFIX.sub("", t)
+    t = re.sub(r"^[.)\s]+(?=\w)", "", t)                                        # v23.6: titik ganda sesudah nomor ("2. . Tahapan"); v23.7: "1.)"
+    t = re.sub(r"^(?:\d{1,2}|[a-z])\s+(?=[A-Z])", "", t)                       # v23.5: nomor tanpa tanda baca ("1 Latar Belakang", "a Dasar Hukum")
     t = re.sub(r"\s*[:：]\s*$", "", t)
     return re.sub(r"\s+", " ", t).strip().lower()
 
@@ -5011,6 +6244,7 @@ def _ck_label_key(label: str) -> Optional[str]:
     n = _ck_norm_label(label)
     if not n or len(n) > 70: return None
     cands = [n, re.sub(r"\s*\([^)]*\)\s*", " ", n).strip()]
+    cands += [re.sub(r"\b(\w{3,}) (\w)\b", r"\1\2", c) for c in cands if re.search(r"\b\w{3,} \w\b", c)]   # v23.7: kata terpotong "outpu t"
     m = re.search(r"\(([^)]{1,12})\)", n)
     if m: cands.append(m.group(1).strip())
     for c in cands:
@@ -5019,8 +6253,36 @@ def _ck_label_key(label: str) -> Optional[str]:
     return None
 
 
+_CK_CODE_RE = re.compile(r"[0-9A-Z]{2,4}(?:[.\-][0-9A-Z]{1,4}){0,4}")      # kode anggaran: "059.GK", "7441", "7441.AAG.001", "QAH", "EBD", "201"
+
+
+def _ck_is_code(v: Optional[str]) -> bool:
+    return bool(v) and bool(_CK_CODE_RE.fullmatch(v.strip().rstrip(".")))
+
+
 _CK_RO_VOLUME_RE = re.compile(r"volume(\s*/\s*target)?|target(\s*/\s*volume)?|jumlah(\s+keluaran)?|vol\.?")
 _CK_RO_SATUAN_RE = re.compile(r"satuan(\s+ukur(an)?)?|sat\.?")
+
+
+_CK_VOL_SAT_RE = re.compile(r"(volume|target|jumlah)(\s*(/|dan|&)?\s*(target|volume))?\s*(dan|&|/|,)\s*satuan"
+                            r"(?P<ro>\s+(rincian\s+)?(output|keluaran)|\s+(ro|kro))?")
+_CK_VOL_NUM_RE = re.compile(r"^\s*(\d{1,3}(?:[.,]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:\(\s*[a-z ]+\s*\)\s*)?(.*)$", re.I | re.S)
+
+
+def _ck_vol_sat_key(label: str, ro_ctx: bool) -> Optional[str]:
+    """v23.6: label gabungan "Volume Target dan Satuan" / "Volume dan Satuan RO" → "_volume_satuan" (nilainya dipecah menjadi Volume + Satuan).
+    Tanpa kata output/RO hanya di formulir yang juga memuat label Rincian Output ("Volume Target dan Satuan IKK" = target IKK, tidak cocok)."""
+    m = _CK_VOL_SAT_RE.fullmatch(_ck_norm_label(label))
+    return "_volume_satuan" if m and (ro_ctx or m.group("ro")) else None
+
+
+def _ck_split_vol_sat(v: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """"168.500 orang" → ("168.500", "orang"); "1 (satu) Rekomendasi" → ("1", "Rekomendasi"); nilai tanpa angka di depan → sama untuk keduanya."""
+    if not v: return None, None
+    m = _CK_VOL_NUM_RE.match(v)
+    if not m: return v, v
+    sat = re.split(r"\s+(?:dan|&)\s+(?:rp\.?|anggaran|alokasi)\b|\s*[,;]\s*rp\.?\s*\d", m.group(2), maxsplit=1, flags=re.I)[0]   # v23.7:
+    return m.group(1), (sat.strip(" .;:-") or None)                                                       # "Orang dan Rp. 1.722.742.000" → "Orang"
 
 
 def _ck_ro_short_key(label: str) -> Optional[str]:
@@ -5038,14 +6300,84 @@ def _ck_val(v: Optional[str]) -> Optional[str]:
     return None if not v or _CK_EMPTY.match(v.replace("\n", " ")) else v
 
 
+_CK_SEC_FULL = {k: re.compile(rf"(?:{p})", re.I) for k, _n, p, _par in _CK_SECTION}
+_CK_COMBO_FIRST_RE = re.compile(r"(manfaat|tahap|jadwal|waktu|tujuan|sasaran|keluaran|output)(\s+\w+)?")
+
+
+def _ck_heading_keys(nm: str) -> List[str]:
+    """Butir bagian yang cocok dengan judul (ternormalisasi). v23.6: judul GABUNGAN pendek (<= 8 kata) "X dan Y" ("manfaat program dan
+    penerima manfaat", "tahapan dan kurun waktu pencapaian keluaran", "tahap dan waktu pelaksanaan") → juga butir yang cocok UTUH dengan bagian
+    sesudah "dan"/"serta"/"&" (>= 2 kata), bila bagian pertamanya juga istilah bagian TOR ("Menyusun KAK dan RAB", "Penyusunan Program dan
+    Rencana Kerja" bukan judul gabungan). Butir pertama = kunci utama."""
+    ks = [k for k, rx in _CK_SEC_RE.items() if rx.match(nm)][:1]
+    parts = [re.sub(r"\s*\([^)]*\)\s*", " ", p).strip() for p in re.split(r"\s+(?:dan|serta|&)\s+", nm)]
+    if len(nm.split()) > 8 or len(parts) < 2: return ks
+    if not (any(rx.match(parts[0]) for rx in _CK_SEC_RE.values()) or _CK_COMBO_FIRST_RE.fullmatch(parts[0])): return ks
+    for part in parts[1:]:
+        if len(part.split()) < 2: continue
+        k = next((k for k, rx in _CK_SEC_FULL.items() if rx.fullmatch(part)), None)
+        if k and k not in ks: ks.append(k)
+    return ks
+
+
 def _ck_outline(blocks: List[dict], doc: dict) -> List[dict]:
-    """Judul bagian untuk checklist [{i, level, norm, key}] dari `build_outline` (level relatif per dokumen; butir daftar bernomor bukan judul).
-    key = butir naratif yang cocok dengan awal judul (None bila tidak ada)."""
+    """Judul bagian untuk checklist [{i, level, norm, key, keys}] dari `build_outline` (level relatif per dokumen; butir daftar bernomor bukan
+    judul). key = butir naratif yang cocok dengan awal judul (None bila tidak ada); keys = semua butir judul gabungan (v23.6)."""
     ol = build_outline(doc); pos = {b["id"]: i for i, b in enumerate(blocks)}; out = []
     for n in ol["nodes"]:
         if n["block"] not in pos: continue
-        nm = _ck_norm_label(_OL_MD_RE.sub(r"\g<t>", n["title"]))
-        out.append({"i": pos[n["block"]], "level": n["level"], "norm": nm, "key": next((k for k, rx in _CK_SEC_RE.items() if rx.match(nm)), None)})
+        nm = _ck_norm_label(_OL_MD_RE.sub(r"\g<t>", n["title"])); ks = _ck_heading_keys(nm)
+        out.append({"i": pos[n["block"]], "level": n["level"], "norm": nm, "key": next((k for k, rx in _CK_SEC_RE.items() if rx.match(nm)), None), "keys": ks})
+    return out
+
+
+def _ck_heading_run(blocks: List[dict], outline: List[dict], h: dict, k: str) -> Optional[Tuple[dict, List[dict]]]:
+    """v23.6: judul bagian `k` yang BERDERET — judul-judul setingkat yang diawali butir yang sama, bersebelahan di outline, judul sebelum `h`
+    tanpa isi ("Summary Manajemen Risiko Eselon 1" / "… Eselon 2") — dianggap satu bagian. Judul tanpa isi yang tepat DI BAWAH tabel (judul tabel
+    diletakkan di bawah tabelnya) mengambil tabel itu. Return (judul pertama, isi gabungan) atau None bila hanya satu judul."""
+    j = next((n for n, o in enumerate(outline) if o is h), None)
+    if j is None: return None
+    same = lambda o: o["key"] == k and o["level"] == h["level"]
+    a = j
+    while a > 0 and same(outline[a - 1]) and not _ck_content(blocks, *_ck_span(blocks, outline, outline[a - 1])): a -= 1
+    b = j
+    while b + 1 < len(outline) and same(outline[b + 1]): b += 1
+    if a == b: return None
+    cont: List[dict] = []; seen: set = set()
+    for o in outline[a:b + 1]:
+        c = _ck_content(blocks, *_ck_span(blocks, outline, o))
+        if not c and o["i"] > 0 and blocks[o["i"] - 1]["type"] == "table": c = [blocks[o["i"] - 1]]
+        for x in c:
+            if x["id"] not in seen: seen.add(x["id"]); cont.append(x)
+    pos = {x["id"]: n for n, x in enumerate(blocks)}
+    return outline[a], sorted(cont, key=lambda x: pos[x["id"]])
+
+
+_CK_TIME_WORD_RE = re.compile(r"\b(waktu|jadwal|time\s*line|timeline|work\s*-?\s*plan|workplan|schedule|bulan|matriks\s+kegiatan|rencana\s+kerja)\b", re.I)
+
+
+def _ck_time_head(blocks: List[dict], outline: List[dict], o: dict) -> bool:
+    """v23.7: judul Tahapan yang bermakna WAKTU (judulnya menyebut waktu/jadwal/timeline/workplan) atau isinya memuat tabel jadwal. Butir
+    daftar berbullet ("• Workplan/Timeline" di ruang lingkup) bukan judul bagian."""
+    if re.match(r"^\s*[•●▪◦∙➢✓*-]", blocks[o["i"]].get("text") or ""): return False
+    if _CK_TIME_WORD_RE.search(o["norm"]): return True
+    return any(b["type"] == "table" and timeline_info(b) for b in blocks[slice(*_ck_span(blocks, outline, o))])
+
+
+def _ck_caption_blocks(blocks: List[dict], k: str) -> List[dict]:
+    """v23.6: judul TABEL tanpa nomor ("Summary Manajemen Resiko Eselon I") — paragraf pendek (<= 10 kata) yang cocok dengan pola bagian `k`
+    dan TEPAT diikuti tabel → [paragraf, tabel, (judul tabel berikutnya yang cocok, tabel), …]; [] bila tidak ada."""
+    rx = _CK_SEC_RE[k]; out: List[dict] = []; i = 0
+    while i < len(blocks):
+        b = blocks[i]
+        if (b["type"] == "paragraph" and not b.get("signature_context") and len((b.get("text") or "").split()) <= 10
+                and rx.match(_ck_norm_label(b.get("text") or "")) and i + 1 < len(blocks) and blocks[i + 1]["type"] == "table"):
+            if out and blocks.index(out[-1]) + 1 != i: break                     # hanya rangkaian judul-tabel yang bersambung
+            out.append(b); i += 1
+            while i < len(blocks) and blocks[i]["type"] == "table": out.append(blocks[i]); i += 1
+            continue
+        if out: break
+        i += 1
     return out
 
 
@@ -5089,12 +6421,22 @@ def _ck_label_entries(blocks: List[dict], outline: List[dict]) -> List[dict]:
     """Semua pasangan label → nilai identitas: formulir kv, paragraf kv, tabel identitas, judul bagian beserta isinya."""
     out = []
     def add(key, label, val, b, metode):
+        if key == "_volume_satuan":                                              # v23.6: "Volume Target dan Satuan : 168.500 orang"
+            vol, sat = _ck_split_vol_sat(_ck_val(val))
+            for k2, v2 in (("volume_rincian_output", vol), ("satuan_rincian_output", sat)):
+                out.append({"key": k2, "label": label, "nilai": v2, "blok": b["id"], "halaman": b["page"], "metode": metode})
+            return
         out.append({"key": key, "label": label, "nilai": _ck_val(val), "blok": b["id"], "halaman": b["page"], "metode": metode})
+    prev_ro = None                                                               # v23.5: (halaman, indeks) tabel terakhir yang memuat label RO/KRO
     for i, b in enumerate(blocks):
         if b["type"] == "table":
             if timeline_info(b): continue                                        # tabel jadwal: kolom "Kegiatan" bukan identitas
             G: Dict[Tuple[int, int], dict] = {(c["r"], c["c"]): c for c in b.get("cells", [])}
             ro_ctx = any(_ck_label_key(c.get("text") or "") in ("rincian_output", "klasifikasi_rincian_output") for c in b.get("cells", []))
+            # formulir identitas yang terpecah menjadi beberapa tabel (bingkai halaman, kolom tak sejajar): "Volume/Target", "Satuan" di tabel
+            # TEPAT sesudah tabel berlabel RO/KRO di halaman yang sama juga label RO
+            if not ro_ctx and prev_ro is not None and prev_ro[0] == b["page"] and i - prev_ro[1] <= 2: ro_ctx = True
+            if ro_ctx: prev_ro = (b["page"], i)
             n_data = len({c["r"] for c in b.get("cells", []) if not c.get("header")})
             kvlike = b.get("method") == "kv_form" or len({c["c"] for c in b.get("cells", []) if c.get("text") and not re.fullmatch(r"\s*[:：]\s*", c["text"])}) <= 3
             for c in b.get("cells", []):
@@ -5103,29 +6445,39 @@ def _ck_label_entries(blocks: List[dict], outline: List[dict]) -> List[dict]:
                 m = re.match(r"^([^:]{2,70}?)\s*:\s*(.+)$", txt.replace("\n", " "))
                 key = _ck_label_key(lab)
                 if key is None and ro_ctx: key = _ck_ro_short_key(lab)                     # "Volume/Target", "Satuan" di formulir RO
-                if key is None and m: key, inline = _ck_label_key(m.group(1)), m.group(2)
+                if key is None: key = _ck_vol_sat_key(lab, ro_ctx)                        # v23.6: "Volume Target dan Satuan"
+                if key is None and m: key, inline = _ck_label_key(m.group(1)) or _ck_vol_sat_key(m.group(1), ro_ctx), m.group(2)
                 if key is None: continue
                 if inline is not None: add(key, m.group(1), inline, b, "tabel"); continue
                 val = None
                 if c.get("header"):                                              # label di header → nilai di bawahnya, hanya untuk tabel
-                    if n_data > 2: continue                                      # identitas mendatar (≤ 2 baris data); selain itu kolom data
-                    below = G.get((c["r"] + c.get("rowspan", 1), c["c"]))
-                    if below is not None and below.get("text") and _ck_label_key(below["text"]) is None: val = below["text"]
+                    if n_data > 2:                                               # identitas mendatar (≤ 2 baris data); selain itu kolom data,
+                        rv = [x["text"] for (r, cc), x in sorted(G.items()) if r == c["r"] and cc > c["c"] and x.get("text")   # kecuali
+                              and not re.fullmatch(r"\s*[:：]\s*", x["text"])]  # v23.6: baris formulir "Label | : | nilai" bertanda header
+                        if not (kvlike and c["c"] == 0 and rv and _ck_label_key(rv[0]) is None): continue
+                        val = rv[0]
+                    else:
+                        below = G.get((c["r"] + c.get("rowspan", 1), c["c"]))
+                        if below is not None and below.get("text") and _ck_label_key(below["text"]) is None: val = below["text"]
                 else:
                     if not kvlike: continue                                      # sel isi tabel data (anggaran, risiko, …) bukan label identitas
                     right = sorted((x for (r, cc), x in G.items() if r == c["r"] and cc > c["c"]), key=lambda x: x["c"])
                     if any(x.get("header") for x in right): continue
-                    val = next((x["text"] for x in right if x.get("text") and not re.fullmatch(r"\s*[:：]\s*", x["text"])), None)
+                    vals = [x["text"] for x in right if x.get("text") and not re.fullmatch(r"\s*[:：]\s*", x["text"])]
+                    val = vals[0] if vals else None
+                    if key not in ("volume_rincian_output", "satuan_rincian_output") and len(vals) >= 2 and _ck_is_code(vals[0]) and not _ck_is_code(vals[1]):
+                        val = vals[1]                                             # "Program | 059.GK | Program Pemanfaatan …" → nama, bukan kode
                 add(key, lab, val, b, "formulir" if b.get("method") == "kv_form" else "tabel")
         elif b["type"] == "paragraph" and not b.get("signature_context"):
             kv = b.get("kv")
+            ro_near = any(e["key"] in ("rincian_output", "klasifikasi_rincian_output") for e in out[-4:])
             if kv:
-                key = _ck_label_key(kv.get("key", ""))
+                key = _ck_label_key(kv.get("key", "")) or _ck_vol_sat_key(kv.get("key", ""), ro_near)
                 if key: add(key, kv["key"], kv.get("value"), b, "label")
                 continue
             m = re.match(r"^([^:]{2,70}?)\s*:\s*(.*)$", (b.get("text") or "").split("\n")[0])
             if m:
-                key = _ck_label_key(m.group(1))
+                key = _ck_label_key(m.group(1)) or _ck_vol_sat_key(m.group(1), ro_near)
                 if key: add(key, m.group(1), m.group(2), b, "label")
     for o in outline:                                                            # judul "Sasaran Program" + isi di bawahnya
         key = _ck_label_key(blocks[o["i"]].get("text") or "")
@@ -5142,9 +6494,16 @@ def checklist_review(doc: dict) -> dict:
     by_id = {b["id"]: b for b in blocks}
     # --- identitas (label : nilai)
     entries = _ck_label_entries(blocks, outline)
+    # v23.4: halaman identitas = halaman dengan label identitas (berisi) terbanyak. TOR 2027 diawali tabel sampul "Program | kode | nama" berisi
+    # 4 label saja; halaman identitas (formulir lengkap) didahulukan, tabel sampul hanya cadangan. Nilai berupa kode saja ("059.GK") paling akhir.
+    page_keys: Dict[int, set] = {}
+    for e in entries:
+        if e["nilai"] and e["metode"] != "judul_bagian": page_keys.setdefault(e["halaman"], set()).add(e["key"])
+    id_page = max(page_keys, key=lambda p: (len(page_keys[p]), -p)) if page_keys else None
+    def _rank(e): return (_ck_is_code(e["nilai"]), e["halaman"] != id_page)
     for k, name, _p in _CK_LABEL:
         es = [e for e in entries if e["key"] == k]
-        full = [e for e in es if e["nilai"]]
+        full = sorted([e for e in es if e["nilai"]], key=_rank)
         if full:
             e = full[0]
             det[k] = _ck_item(True, e["nilai"], [e["blok"]], [e["halaman"]], e["metode"],
@@ -5153,23 +6512,56 @@ def checklist_review(doc: dict) -> dict:
             det[k] = _ck_item(False, None, [es[0]["blok"]], [es[0]["halaman"]], es[0]["metode"], catatan="label ditemukan tetapi nilainya kosong", label_ditemukan=True)
         else:
             det[k] = _ck_item(False, catatan="label tidak ditemukan", label_ditemukan=False)
+    # v23.7: Volume berisi angka + satuan ("3.342 Orang dan Rp …", "1.000 orang") tanpa label Satuan → dipecah
+    dv, ds = det.get("volume_rincian_output") or {}, det.get("satuan_rincian_output") or {}
+    if dv.get("ada") and not ds.get("ada"):
+        vol, sat = _ck_split_vol_sat(dv.get("nilai"))
+        if sat and sat != dv.get("nilai") and re.search(r"[A-Za-z]", sat):
+            dv["nilai"] = vol
+            det["satuan_rincian_output"] = _ck_item(True, sat, dv.get("blok") or [], dv.get("halaman") or [], dv.get("metode"), keyakinan="sedang",
+                                                    catatan="satuan diambil dari nilai Volume (label Satuan tidak ada)", label_ditemukan=True)
+    # v23.7: Unit Eselon I dan Unit Eselon II pada baris terpisah di halaman identitas → keduanya
+    du = det.get("unit_eselon") or {}
+    if du.get("ada"):
+        ue: Dict[str, dict] = {}
+        for e in entries:
+            if e["key"] == "unit_eselon" and e["nilai"] and e["metode"] != "judul_bagian" and e["halaman"] in (du.get("halaman") or []):
+                ue.setdefault(_ck_norm_label(e["label"]), e)
+        if len(ue) >= 2: du["nilai"] = "\n".join(f"{clean(e['label']).rstrip(':').strip()}: {e['nilai']}" for e in ue.values())
     # --- bagian & sub-bagian naratif
     heads: Dict[str, List[dict]] = {}
     for o in outline:
-        if o["key"]: heads.setdefault(o["key"], []).append(o)
+        for k in o.get("keys") or ([o["key"]] if o["key"] else []): heads.setdefault(k, []).append(o)   # v23.6: judul gabungan
     spans: Dict[str, Tuple[int, int]] = {}
     for k, name, _p, par in _CK_SECTION:
         if par: continue
-        hs = heads.get(k, [])
+        hs = sorted(heads.get(k, []), key=lambda o: o["key"] != k)              # v23.6: judul yang DIAWALI butir ini dulu, judul gabungan belakangan
         if hs:
-            h = hs[0]; lo, hi = _ck_span(blocks, outline, h); spans[k] = (lo, hi); cont = _ck_content(blocks, lo, hi)
+            for h in hs:                                                         # v23.5: judul pertama yang BERISI (butir daftar kosong
+                lo, hi = _ck_span(blocks, outline, h); cont = _ck_content(blocks, lo, hi)   # "• Manajemen Resiko" di ruang lingkup dilewati)
+                if cont: break
+            else:
+                h = hs[0]; lo, hi = _ck_span(blocks, outline, h); cont = _ck_content(blocks, lo, hi)
+            spans[k] = (lo, hi)
             hb = blocks[h["i"]]
+            run = _ck_heading_run(blocks, outline, h, k) if cont else None      # v23.6: judul berderet / judul tabel di bawah tabel
+            if run:
+                h0, rc = run; hb0 = blocks[h0["i"]]
+                det[k] = _ck_item(True, _ck_snip(rc), [hb0["id"]] + [b["id"] for b in rc], _ck_pages([hb0] + rc), "judul_tabel",
+                                  catatan="beberapa judul berderet digabung (judul tabel di atas/bawah tabel)", judul=clean(hb0.get("text") or ""))
+                continue
             det[k] = _ck_item(bool(cont), _ck_snip(cont), [hb["id"]] + [b["id"] for b in cont], _ck_pages([hb] + cont), "judul_bagian",
                               catatan=None if cont else "judul ada tetapi isinya kosong", judul=clean(hb.get("text") or ""))
             continue
         lab = [e for e in entries if _CK_SEC_RE[k].match(_ck_norm_label(e["label"])) and e["nilai"]]
         if lab:
             e = lab[0]; det[k] = _ck_item(True, e["nilai"], [e["blok"]], [e["halaman"]], "label"); continue
+        cap = _ck_caption_blocks(blocks, k)                                      # v23.6: judul tabel tanpa nomor tepat di atas tabel
+        if cap:
+            tbs = [b for b in cap if b["type"] == "table"]
+            det[k] = _ck_item(True, _ck_snip(tbs), [b["id"] for b in cap], _ck_pages(cap), "judul_tabel", keyakinan="sedang",
+                              catatan="judul tabel (paragraf tanpa nomor) tepat di atas tabel", judul=clean(cap[0].get("text") or ""))
+            continue
         ev, how = [], None                                                       # tanpa judul: bukti teks / tabel (keyakinan rendah)
         for b in blocks:
             if b.get("signature_context") or b["type"] not in ("paragraph", "textbox", "table"): continue
@@ -5177,7 +6569,7 @@ def checklist_review(doc: dict) -> dict:
             if k == "kurun_waktu_pencapaian_keluaran" and b["type"] != "table" and _CK_DURATION_RE.search(t): ev.append(b); how = "teks_durasi"
             elif k == "biaya_yang_diperlukan" and (_CK_MONEY_RE.search(t) or (b["type"] == "table" and any(c.get("header") and re.search(r"biaya|jumlah\s*\(?rp|harga|anggaran", c.get("text") or "", re.I) for c in b.get("cells", [])))):
                 ev.append(b); how = "teks_nominal" if b["type"] != "table" else "tabel_biaya"
-            elif k == "manajemen_risiko" and (re.search(r"\bris[ie]ko\b", t, re.I) and (b["type"] == "table" or re.search(r"mitigasi|antisipasi|penanganan", t, re.I))):
+            elif k == "manajemen_risiko" and (re.search(r"\br[ie]s[ie]ko\b|\brisks?\b", t, re.I) and (b["type"] == "table" or re.search(r"mitigasi|antisipasi|penanganan", t, re.I))):
                 ev.append(b); how = "tabel_risiko" if b["type"] == "table" else "teks_risiko"
             elif k == "penerima_manfaat" and b["type"] != "table" and re.search(r"penerima\s+manfaat|dimanfaatkan\s+oleh", t, re.I): ev.append(b); how = "teks"
             elif k == "latar_belakang" and b["type"] != "table" and re.search(r"\blatar\s+belakang\b", t, re.I): ev.append(b); how = "teks"
@@ -5190,8 +6582,9 @@ def checklist_review(doc: dict) -> dict:
             det[k] = _ck_item(False, catatan="judul bagian dan isi yang relevan tidak ditemukan")
     for k, name, pat, par in _CK_SECTION:
         if not par: continue
-        rx = _CK_SEC_RE[k]; plo, phi = spans.get(par, (0, 0)); in_par = lambda o: plo <= o["i"] < phi
-        subs = [o for o in heads.get(k, [])]
+        rx = _CK_SEC_RE[k]; plo, phi = spans.get(par, (0, 0)); in_par = lambda o: plo - (1 if par in spans else 0) <= o["i"] < phi   # v23.6: judul
+        # gabungan induk+sub ("Strategi Pencapaian dan Metode Pelaksanaan") = sub-judul di dalam induk
+        subs = sorted(heads.get(k, []), key=lambda o: o["key"] != k)             # v23.6: sub-judul khusus sebelum judul gabungan
         inside = [o for o in subs if in_par(o)]
         def from_head(o, lokasi_ok):
             lo, hi = _ck_span(blocks, outline, o); cont = _ck_content(blocks, lo, hi); hb = blocks[o["i"]]
@@ -5199,7 +6592,24 @@ def checklist_review(doc: dict) -> dict:
                             review=not lokasi_ok, catatan=(None if cont else "sub-judul ada tetapi isinya kosong") if lokasi_ok else
                             f"ditemukan sebagai bagian tersendiri, di luar {dict((a, b) for a, b, *_ in _CK_SECTION)[par]}",
                             judul=clean(hb.get("text") or ""), di_dalam_induk=lokasi_ok)
-        if inside: det[k] = from_head(inside[0], True); continue
+        if k == "tahapan_dan_waktu_pelaksanaan" and subs:
+            # v23.7: Tahapan DAN WAKTU = judul bermakna waktu ("… dan Waktu …", "Timeline", "Jadwal", "Workplan") atau berisi tabel jadwal.
+            # "Tahapan Pelaksanaan" (uraian langkah tanpa waktu) dipakai hanya bila tidak ada yang lain; beberapa judul yang cocok digabung
+            # (mis. "2. Tahapan dan Waktu Pelaksanaan" di Strategi + "G. Timeline" berisi tabel bulan).
+            good = sorted((o for o in subs if _ck_time_head(blocks, outline, o)), key=lambda o: o["i"])
+            if good:
+                d0 = from_head(good[0], in_par(good[0])); extra = []
+                for o in good[1:]:
+                    cont2 = _ck_content(blocks, *_ck_span(blocks, outline, o)); hb2 = blocks[o["i"]]
+                    if not cont2 or hb2["id"] in d0["blok"]: continue
+                    extra.append(hb2["id"]); d0["blok"] += [hb2["id"]] + [b["id"] for b in cont2]
+                    d0["halaman"] = sorted(set(d0["halaman"]) | set(_ck_pages([hb2] + cont2)))
+                if extra:
+                    d0["judul_tambahan"] = extra; d0["ada"] = True; d0["keyakinan"] = d0.get("keyakinan") or "tinggi"
+                    d0["catatan"] = "; ".join(x for x in (d0.get("catatan"), "isi beberapa judul digabung (mis. Timeline)") if x)
+                det[k] = d0; continue
+        if inside:
+            det[k] = from_head(next((o for o in inside if _ck_content(blocks, *_ck_span(blocks, outline, o))), inside[0]), True); continue
         pcont = _ck_content(blocks, plo, phi) if par in spans else []
         imp, how = [], None
         for b in pcont:                                                          # tersirat di dalam bagian induk
@@ -5316,7 +6726,13 @@ def _ck_section_md(doc: dict, d: dict, ol: dict) -> str:
     if d.get("metode") in ("judul_bagian", "sub_judul"):
         hid = ids[0]; i = pos[hid]; L = lv.get(hid, 1)
         end = next((k for k in range(i + 1, len(blocks)) if blocks[k]["id"] in lv and lv[blocks[k]["id"]] <= L), len(blocks))
-        return "\n\n".join(_md_render(doc, blocks[i:end], ol, base=L, own=hid, body_only=True))
+        parts = list(_md_render(doc, blocks[i:end], ol, base=L, own=hid, body_only=True))
+        for h2 in d.get("judul_tambahan") or []:                                   # v23.7: judul lain yang ikut digabung (mis. "G. Timeline")
+            if h2 not in pos: continue
+            i2 = pos[h2]; L2 = lv.get(h2, 1)
+            e2 = next((k for k in range(i2 + 1, len(blocks)) if blocks[k]["id"] in lv and lv[blocks[k]["id"]] <= L2), len(blocks))
+            parts += ["## " + clean(blocks[i2].get("text") or "").replace("\n", " ")] + list(_md_render(doc, blocks[i2:e2], ol, base=L2, own=h2, body_only=True))
+        return "\n\n".join(parts)
     return "\n\n".join(_md_render(doc, [blocks[pos[i]] for i in ids], ol, body_only=True))
 
 
@@ -5343,13 +6759,13 @@ def _ck_responsible_names(doc: dict) -> List[str]:
         if b["type"] not in ("paragraph", "textbox") or b.get("signature_context"): continue
         ls = [l for l in (b.get("text") or "").split("\n") if l.strip()]
         for k, ln in enumerate(ls):
-            if not NIP_ANY_RE.match(ln.strip()): continue
+            if not NIP_LINE_RE.match(ln.strip()): continue
             prev = ls[k - 1] if k > 0 else None
             if prev is None and i > 0 and blocks[i - 1]["type"] == "paragraph" and blocks[i - 1]["page"] == b["page"] \
                     and not blocks[i - 1].get("signature_context") and "\n" not in (blocks[i - 1].get("text") or "").strip():
                 prev = blocks[i - 1].get("text")
             prev = clean(prev or "")
-            if prev and len(prev) <= 70 and not NIP_ANY_RE.match(prev) and not SIG_LABEL_RE.search(prev) and not place_line(prev) \
+            if prev and len(prev) <= 70 and not NIP_LINE_RE.match(prev) and not SIG_LABEL_RE.search(prev) and not place_line(prev) \
                     and not DATEPLACE_RE.match(prev) and not prev.rstrip().endswith((".", ":")):
                 add(prev)
     for b in doc["blocks"]:
@@ -5367,7 +6783,7 @@ def _ck_responsible_names(doc: dict) -> List[str]:
 
 _COST_SCALE = {"ribu": 10 ** 3, "rb": 10 ** 3, "juta": 10 ** 6, "jt": 10 ** 6, "miliar": 10 ** 9, "milyar": 10 ** 9, "m": 10 ** 9,
                "triliun": 10 ** 12, "t": 10 ** 12}
-_COST_NUM = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)"
+_COST_NUM = r"(\d{1,3}(?:,\d{3}){2,}(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)"   # 14,221,000,000 | 14.221.000.000 | 14,5 (integrasi)
 _COST_SCALE_RE = r"(?:\s*(ribu|rb|juta|jt|miliar|milyar|triliun|M|T)\b)?"
 _COST_RP_RE = re.compile(r"\bRp\.?\s*" + _COST_NUM + _COST_SCALE_RE, re.I)                       # "Rp 4.191.549.000", "Rp504.591.000,-", "Rp 1,25 miliar"
 _COST_WORD_RE = re.compile(_COST_NUM + r"\s*(ribu|juta|miliar|milyar|triliun)?\s*rupiah\b", re.I)    # "4.191.549.000 rupiah", "500 juta rupiah"
@@ -5376,6 +6792,8 @@ _COST_BARE_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d{3}){2,})(?:,\d+)?(?![\d.
 
 
 def _cost_value(num: str, scale: Optional[str]) -> Optional[int]:
+    if re.fullmatch(r"\d{1,3}(?:,\d{3}){2,}(?:\.\d+)?", num):          # pemisah ribuan koma (integrasi)
+        num = num.replace(",", "").split(".")[0]
     try: v = float(num.replace(".", "").replace(",", ".")) if "." in num or "," in num else float(num)
     except ValueError: return None
     if "." in num and "," not in num and not re.fullmatch(r"\d{1,3}(\.\d{3})+", num): return None
@@ -5431,7 +6849,7 @@ def checklist_fields(doc: dict, ck: Optional[dict] = None) -> dict:
             found = present or bool(d.get("blok")) or any((b.get("signer") or {}).get("nip_present") for b in doc["blocks"] if b["type"] == "signature") \
                 or any(NIP_ANY_RE.search(_ck_block_text(b)) for b in doc["blocks"] if b["type"] in ("paragraph", "textbox", "table"))
         else:
-            found = d.get("metode") in ("judul_bagian", "sub_judul", "label")
+            found = d.get("metode") in ("judul_bagian", "sub_judul", "label", "judul_tabel")   # v23.6: judul tabel tanpa nomor
             if present: value = _ck_section_md(doc, d, ol)                   # sama persis dengan context LLM2 (tabel markdown, jadwal "Bulan ke")
         fields[code] = {"label": label, "present": present, "value": value if present else "", "label_found": bool(found)}
     q = fields.get("I.Q")
@@ -5491,7 +6909,8 @@ def _checklist_panel(doc: dict) -> str:
 # beserta hasil aturan), kartu per bagian dengan isi dirender (sub-judul, tabel, gambar), tombol "mentah", penyaring, dan catatan pemeriksaan.
 # `document_markdown(doc)` (utilitas) = seluruh dokumen sebagai markdown berjenjang.
 
-_OL_NUM_RE = re.compile(r"^\s*(?P<num>\d{1,2}(?:\.\d{1,2})+\.?|[IVXLC]{1,6}[.)]|[A-Z][.)]|\d{1,2}[.)]|[a-z][.)]|\(\s*(?:\d{1,2}|[a-z])\s*\))\s+(?P<rest>\S.*)$")
+_OL_NUM_RE = re.compile(r"^\s*(?P<num>\d{1,2}(?:\.\d{1,2})+\.?|[IVXLC]{1,6}[.)]|[A-Z][.)]|\d{1,2}[.)]|(?:ii|iii|iv|vi|vii|viii|ix|xi|xii)[.)]|[a-z][.)]|\(\s*(?:\d{1,2}|[a-z])\s*\))\s+(?P<rest>\S.*)$")
+_OL_BARE_RE = re.compile(r"^\s*(?P<num>\d{1,2}|[a-z])\s+(?P<rest>[A-Z].*)$")     # v23.5: nomor tanpa tanda baca (Word: nomor + tab) "1 Latar Belakang"
 _OL_MD_RE = re.compile(r"^\s*(#{1,6})\s+(?P<t>\S.*)$")
 _OL_TITLE_RE = re.compile(r"(TERM\s+OF\s+REFERENCE|KERANGKA\s+ACUAN|\bTOR\b|\bKAK\b)", re.I)
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
@@ -5514,9 +6933,13 @@ def _ol_number(num: str) -> List[Tuple[str, int, tuple]]:
     if re.fullmatch(r"\d{1,2}(\.\d{1,2})+\.?", n):
         parts = [int(x) for x in n.rstrip(".").split(".")]
         return [(f"dot{len(parts)}", parts[-1], tuple(parts[:-1]))]
+    if re.fullmatch(r"\d{1,2}|[a-z]", n): n = n + "_"                          # v23.5: nomor tanpa tanda baca → gaya "num_" / "lower_"
     core, d = n[:-1], n[-1]
     if core.isdigit(): return [(f"num{d}", int(core), ())]
-    if len(core) == 1 and core.islower(): return [(f"lower{d}", ord(core) - 96, ())]
+    if core.islower():                                                        # v23.5: romawi kecil "i." "ii." "iv." ("i"/"v"/"x" juga huruf)
+        rv = _roman_val(core.upper())
+        opts = ([(f"lower{d}", ord(core) - 96, ())] if len(core) == 1 else []) + ([(f"lroman{d}", rv, ())] if rv else [])
+        return sorted(opts, key=lambda o: o[1] != 1) if rv == 1 else opts      # "i" tanpa konteks = romawi 1
     out = []
     rv = _roman_val(core)
     if rv: out.append((f"roman{d}", rv, ()))
@@ -5532,16 +6955,32 @@ def _ol_known(rest: str) -> bool:
                                                                 r"keluaran|hasil(\s+yang\s+diharapkan)?|pelaksanaan|indikator\s+keluaran|timeline|jadwal)", n))
 
 
+_OL_SPACED_NUM_RE = re.compile(r"^(\s*(?:[A-Za-z]|[IVXLC]{1,6}|\d{1,2}))\s+([.)])(?=\s)")
+
+
+def _ol_fix_num(s: str) -> str:
+    """v23.6: nomor berspasi sebelum titik ("A . Latar Belakang") → "A. Latar Belakang"; tanpa spasi sesudah titik ("G.Timeline") → "G. Timeline"
+    bila sisanya judul bagian TOR yang dikenal."""
+    s = _OL_SPACED_NUM_RE.sub(r"\1\2", s)
+    s = re.sub(r"^(\s*(?:\d{1,2}|[a-zA-Z]))\.\)(?=\s)", r"\1)", s)                 # v23.7: "1.) Metode Pelaksanaan" → "1) Metode Pelaksanaan"
+    m = re.match(r"^(\s*(?:[A-Z]|[IVX]{1,4}|\d{1,2})\.)(?=[A-Z][a-z])(.*)$", s)
+    if m and _ol_known(m.group(2).strip().rstrip(":").strip()): s = m.group(1) + " " + m.group(2)
+    return s
+
+
 def _ol_candidate(b: dict) -> Optional[dict]:
     """Kandidat judul dari satu blok → {title, number, rest, strength, source, line_split} atau None."""
     t = b["type"]; src = b.get("source") or "native"; txt = (b.get("text") or "").strip()
     if not txt or b.get("signature_context") or b.get("kv"): return None
     if t == "heading":
-        line = clean(txt).replace("\n", " ")
+        line = _ol_fix_num(clean(txt).replace("\n", " "))
         m = _OL_NUM_RE.match(line)
+        if m is None:                                                          # v23.5: "1 Latar Belakang" (nomor tanpa tanda baca) bila judulnya dikenal
+            mb = _OL_BARE_RE.match(line)
+            if mb and _ol_known(mb.group("rest").strip().rstrip(":").strip()): m = mb
         return {"title": line, "number": m.group("num") if m else None, "rest": m.group("rest") if m else line, "strength": "heading", "source": "heading", "line_split": False}
     if t not in ("paragraph", "textbox"): return None
-    lines = txt.split("\n"); first = clean(lines[0]); multi = len(lines) > 1
+    lines = txt.split("\n"); first = _ol_fix_num(clean(lines[0])); multi = len(lines) > 1
     md = _OL_MD_RE.match(first)
     if md and src in ("vlm", "ocr"):                                        # VLM menulis judul sebagai markdown "## C. STRATEGI"
         tt = md.group("t").strip(); m = _OL_NUM_RE.match(tt)
@@ -5554,9 +6993,16 @@ def _ol_candidate(b: dict) -> Optional[dict]:
         if not rest[:1].isupper() or len(rest.split()) > 12: return None
         strength = "bold" if b.get("bold") else ("noFont" if src in ("vlm", "ocr") else "plain")
         return {"title": first, "number": m.group("num"), "rest": rest, "strength": strength, "source": src, "line_split": multi}
+    mb = _OL_BARE_RE.match(first)                                              # v23.5: "a Dasar Hukum", "9 Biaya yang Diperlukan"
+    if mb and not multi:
+        rest = mb.group("rest").strip().rstrip(":").strip()
+        if len(rest.split()) <= 8: return {"title": first, "number": mb.group("num"), "rest": rest, "strength": "bare", "source": src, "line_split": False}
     letters = [ch for ch in first if ch.isalpha()]
     if b.get("bold") and letters and first.isupper() and len(first.split()) <= 8 and not multi:
         return {"title": first, "number": None, "rest": first, "strength": "bold", "source": src, "line_split": False}
+    if b.get("bold") and not multi and len(first.split()) <= 8 and _ol_known(first.rstrip(":").strip()) \
+            and _ck_heading_keys(_ck_norm_label(first)):                   # v23.6: "Tahapan dan Waktu Pelaksanaan" tebal tanpa nomor
+        return {"title": first, "number": None, "rest": first.rstrip(":").strip(), "strength": "bold", "source": src, "line_split": False}
     return None
 
 
@@ -5590,7 +7036,9 @@ def _ol_template_levels(nodes: List[dict]) -> bool:
         while stop < end and nodes[stop]["level"] > nodes[last]["level"]: stop += 1          # subpohon sub-bagian terakhir
         j = p + 1
         while j < stop:
-            if nodes[j]["level"] <= Lp and not (nested and nodes[j].get("style") == P.get("style")):   # sejajar/lebih tinggi dari induk → turunkan + subpohon
+            same = nested and nodes[j].get("style") == P.get("style")
+            restart = same and (nodes[j].get("_val_path") or [99])[-1] <= (P.get("_val_path") or [0])[-1]   # v23.5: "D. Strategi" → "A. Metode" (mulai ulang)
+            if nodes[j]["level"] <= Lp and (not same or restart):             # sejajar/lebih tinggi dari induk → turunkan + subpohon
                 base = nodes[j]["level"]; d = Lp + 1 - base; k = j + 1
                 nodes[j]["level"] += d; changed = True
                 while k < stop and nodes[k]["level"] > base: nodes[k]["level"] += d; k += 1
@@ -5626,6 +7074,7 @@ def _toc_entry(b: dict, page_w: float, after_title: bool) -> bool:
     if b["type"] not in ("paragraph", "heading", "textbox"): return False
     lines = [l for l in (b.get("text") or "").split("\n") if l.strip()]
     if not lines or len(lines) > 60: return False
+    if len(lines) <= 2 and len(re.findall(r"(?:\.\s?){4,}\s*(?:\d{1,3}|[ivxlc]{1,6})\b", b.get("text") or "", re.I)) >= 3: return True   # v23.5: entri terlebur satu paragraf
     lead = sum(_toc_line_ok(l, True) for l in lines) / len(lines) >= 0.6
     if not after_title: return lead
     bb = b.get("bbox") or [0, 0, 0, 0]
@@ -5633,11 +7082,35 @@ def _toc_entry(b: dict, page_w: float, after_title: bool) -> bool:
     return lead or (wide and sum(_toc_line_ok(l, False) for l in lines) / len(lines) >= 0.6)
 
 
+_TOC_NUM_ENTRY_RE = re.compile(r"^(?P<t>.{3,120}?)\s*(?:(?:\.\s?){2,}|…+|_{2,})?\s+(?P<p>\d{1,3})\s*$")
+
+
+def _toc_numbered_run(blocks: List[dict], i: int, later: Dict[str, int]) -> int:
+    """v23.7: daftar isi TANPA judul yang sebagian entrinya tanpa titik pemandu ("1. Latar Belakang 4", "3. Strategi … 6"): >= 4 baris tunggal
+    berurutan di satu halaman, berakhiran nomor halaman yang tidak menurun, dan (ada entri bertitik pemandu ATAU >= 3 judulnya muncul lagi di
+    halaman sesudahnya). Return jumlah blok entri (0 bila bukan)."""
+    run, pages, j = [], [], i
+    while j < len(blocks):
+        b = blocks[j]; t = clean(b.get("text") or "")
+        if b["type"] not in ("paragraph", "heading") or b["page"] != blocks[i]["page"] or "\n" in t: break
+        m = _TOC_NUM_ENTRY_RE.match(t)
+        if not m or (pages and int(m.group("p")) < pages[-1]): break
+        run.append((b, m.group("t"))); pages.append(int(m.group("p"))); j += 1
+    if len(run) < 4: return 0
+    lead = any(_TOC_LEADER_RE.search(clean(b.get("text") or "")) for b, _t in run)
+    rep_ = sum(1 for b, tt in run if later.get(_ck_norm_label(tt), 0) > b["page"])
+    return len(run) if (lead or rep_ >= 3) else 0
+
+
 def toc_block_ids(doc: dict) -> List[str]:
     """Id blok daftar isi (judul + entri). Bekerja di JSON detail (juga untuk JSON lama tanpa `role`). Lihat penjelasan bagian 20 butir 5."""
     blocks = doc.get("blocks") or []; widths = {p.get("page"): p.get("width") or 595.0 for p in doc.get("pages") or []}
     W = lambda b: widths.get(b.get("page"), 595.0)
     ids, i, n = [], 0, len(blocks)
+    later: Dict[str, int] = {}                                                   # judul ternormalisasi → halaman terakhir kemunculannya
+    for b in blocks:
+        if b["type"] in ("heading", "paragraph") and len(b.get("text") or "") <= 120:
+            nm = _ck_norm_label(b.get("text") or ""); later[nm] = max(later.get(nm, 0), b["page"])
     def is_title(b): return b["type"] in ("heading", "paragraph", "textbox") and bool(_TOC_TITLE_RE.match(clean(b.get("text") or "")))
     def skippable(b): return b["type"] in ("paragraph", "textbox") and bool(_TOC_PAGENUM_RE.match(clean(b.get("text") or "")))   # "i", "Halaman"
     while i < n:
@@ -5648,15 +7121,23 @@ def toc_block_ids(doc: dict) -> List[str]:
                 c = blocks[j]
                 if is_title(c): break                                            # daftar berikutnya (Daftar Tabel …) diproses sendiri
                 if _toc_entry(c, W(c), True): got += pend + [c["id"]]; pend = []
-                elif skippable(c) or (c["type"] in ("paragraph", "heading") and len(c.get("text") or "") <= 60 and not pend):
+                elif skippable(c) or (c["type"] in ("paragraph", "heading") and len(c.get("text") or "") <= 60 and len(pend) < 4):   # v23.7: sub-entri
                     pend.append(c["id"])                                         # nomor kaki halaman / judul bab tanpa nomor halaman
                 else: break
                 j += 1
             if got: ids += [b["id"]] + got; i = j; continue
             i += 1; continue
+        k = _toc_numbered_run(blocks, i, later)                                  # v23.7: tanpa judul, entri berakhiran nomor halaman menaik
+        if k: ids += [x["id"] for x in blocks[i:i + k]]; i = i + k; continue
         if _toc_entry(b, W(b), False):                                           # tanpa judul: deretan baris bertitik pemandu
-            run, j = [b], i + 1
-            while j < n and _toc_entry(blocks[j], W(blocks[j]), False): run.append(blocks[j]); j += 1
+            run, j, pend = [b], i + 1, []
+            while j < n:                                                         # v23.8: sub-entri tanpa nomor halaman ("1. Dasar Hukum")
+                c = blocks[j]                                                    # di antara entri bertitik pemandu ikut daftar isi
+                if _toc_entry(c, W(c), False): run += pend + [c]; pend = []; j += 1; continue
+                if (c["type"] in ("paragraph", "heading") and c["page"] == b["page"] and len(c.get("text") or "") <= 60
+                        and "\n" not in (c.get("text") or "") and len(pend) < 4): pend.append(c); j += 1; continue
+                break
+            j -= len(pend)
             if sum(len([l for l in (x.get("text") or "").split("\n") if l.strip()]) for x in run) >= 3: ids += [x["id"] for x in run]
             i = j; continue
         i += 1
@@ -5677,6 +7158,7 @@ def build_outline(doc: dict) -> dict:
     except Exception: title_ids = []
     title_ids = set(title_ids)
     nodes: List[dict] = []; anomalies: List[dict] = []
+    by_blk = {b_["id"]: b_ for b_ in blocks}
     stack: List[str] = []; path: List[int] = []                # gaya per level & indeks node per level
     last_val: Dict[Tuple[Optional[int], str], Tuple[int, tuple]] = {}     # (induk, gaya) → (nilai terakhir, awalan)
     caps_top = None                                              # judul level 1 bernomor ditulis kapital?
@@ -5697,11 +7179,30 @@ def build_outline(doc: dict) -> dict:
         else:
             opts = _ol_number(c["number"])
             if not opts: continue
+            sh = [(st + "~", v, pr) for st, v, pr in opts if st + "~" in stack]       # v23.7: daftar bersarang hasil "mulai ulang" yang aktif
+            if sh: opts = opts + sh         # v23.8: daftar luar dulu; bila nomor cocok untuk keduanya → yang indentasinya sama (di bawah)
             pick = None
+            seq = []
             for st, v, pr in opts:                                          # pilih kemungkinan yang melanjutkan urutan di tumpukan
                 if st in stack:
                     k = stack.index(st); par = path[k - 1] if k > 0 else None
-                    if v == expected(par, st): pick = (st, v, pr); break
+                    if v == expected(par, st): seq.append((st, v, pr, k))
+            if seq:
+                # v23.8: nomor yang melanjutkan DUA daftar sekaligus (daftar utama "D. Strategi" & daftar bersarang "A.–D." → "E.") → daftar yang
+                # judul terakhirnya SEJAJAR (posisi x terdekat) dengan judul ini; selisih <= 3 pt / tanpa posisi → daftar luar
+                bx = (b.get("bbox") or [None])[0]
+                def _dx(o):
+                    lb = by_blk.get(nodes[path[o[3]]]["block"]) if o[3] < len(path) else None
+                    return abs(((lb or {}).get("bbox") or [bx])[0] - bx) if bx is not None else 0.0
+                best = seq[0]
+                for o in seq[1:]:
+                    if bx is not None and _dx(o) < _dx(best) - 3: best = o
+                pick = best[:3]
+            if pick is None and any(o[0] in stack for o in opts):            # v23.5: urutan gaya di tumpukan terputus ("I."/"i." sesudah "A."/"a.")
+                pick = next((o for o in opts if o[1] == 1 and o[0] not in stack), None)   # → daftar BARU bernomor 1 (romawi) di bawahnya
+            if pick is None and not _ol_known(c["rest"]):                       # v23.7: "A." MULAI ULANG di bawah sub-judul yang lebih dalam
+                o1 = next((o for o in opts if o[1] == 1 and o[0] in stack and stack.index(o[0]) < len(stack) - 1 and o[0] + "~" not in stack), None)
+                if o1 is not None: pick = (o1[0] + "~", 1, o1[2])               # ("2. Tahapan" → "A. Persiapan", "B. …") = daftar bersarang baru
             if pick is None:
                 for st, v, pr in opts:
                     if st in stack: pick = (st, v, pr); break
@@ -5711,6 +7212,10 @@ def build_outline(doc: dict) -> dict:
             style, val, pre = pick
         # terima kandidat lemah?
         if c["strength"] == "plain" and not _ol_known(c["rest"]): continue
+        if c["strength"] == "bare" and not _ol_known(c["rest"]):             # v23.5: nomor tanpa tanda baca: judul dikenal atau urutan berlanjut
+            if style not in stack: continue
+            k = stack.index(style); par = path[k - 1] if k > 0 else None
+            if val != expected(par, style): continue
         if c["strength"] == "noFont" and not _ol_known(c["rest"]):
             if style not in stack: continue
             k = stack.index(style); par = path[k - 1] if k > 0 else None
@@ -5890,7 +7395,7 @@ def sft_material(doc: dict, ck: Optional[dict] = None) -> List[dict]:
              "di_dalam_induk": (det.get(key_of[c]) or {}).get("di_dalam_induk"), "context": fields[c]["value"], "identitas": dict(ident)}
         if c in _SFT_INDUK:
             ik, key = _SFT_INDUK[c]; d = det.get(key) or {}
-            r["induk"] = {"kode": ik, "label": names[key], "present": bool(d.get("ada")), "label_found": d.get("metode") in ("judul_bagian", "sub_judul", "label")}
+            r["induk"] = {"kode": ik, "label": names[key], "present": bool(d.get("ada")), "label_found": d.get("metode") in ("judul_bagian", "sub_judul", "label", "judul_tabel")}
         out.append(r)
     return out
 
@@ -6037,7 +7542,6 @@ def llm2_to_html(src, out_html=None, title: Optional[str] = None, checklist: Opt
             display(IFrame(str(out_html), width="100%", height=700) if out_html else HTML(html))
         except Exception: pass
     return html
-
 
 # ----------------------------------------------------------------------------------------------------------------------
 # ## 21. Diagnostik satu halaman (`explain_page`)
@@ -6381,6 +7885,148 @@ def describe_figures(doc: dict, pdf_path: str, vlm, only_pages=None, min_area: f
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# ### 23.3 VLM lewat endpoint (`FigureVLMEndpoint`)
+# Pengganti `FigureVLM` lokal: gambar dikirim ke server VLM (VPS terpisah), sehingga Qwen3-VL-2B tidak dimuat di Colab. Antarmukanya sama
+# (`.describe(img) -> str`, `.model_id`), jadi `describe_figures` dan keluaran (`description_source='vlm'`, `needs_review`) tidak berubah.
+# - `mode="auto"` membaca `openapi.json` dari `docs_base`: ada `/v1/chat/completions` → **openai** (vLLM/SGLang); selain itu path POST
+#   multipart yang menerima file → **custom**. Bila salah tebak, isi manual: `mode`, `path`, `image_field`, `prompt_field`.
+# - Prompt (`DESC_PROMPT`), batas ≤ 1 MP, dan greedy (`temperature=0`) sama dengan model lokal agar hasil sebanding.
+# - `probe_vlm_endpoint(url)` mencetak semua path + field di Swagger untuk pengecekan.
+
+# 23.3 VLM lewat endpoint (pengganti FigureVLM lokal; tanpa GPU di Colab)
+# describe_figures() hanya butuh objek dengan .describe(img) -> str dan .model_id, jadi kelas ini bisa langsung dipakai:
+#     vlm = FigureVLMEndpoint(VLM_URL)            # lalu describe_figures(doc, TOR_PDF, vlm) seperti biasa
+# Mode:
+#   "openai" — server OpenAI-compatible (vLLM / SGLang / LMDeploy): POST {base}/v1/chat/completions, gambar sebagai data URI base64.
+#   "custom" — endpoint FastAPI buatan sendiri: POST {base}{path} multipart (file gambar + prompt), teks diambil dari kunci JSON jawaban.
+#   "auto"   — baca {docs_base}/openapi.json: ada /v1/chat/completions -> openai; selain itu cari path POST yang menerima file.
+import base64, io, json, time
+from typing import Optional
+import requests
+from PIL import Image
+
+
+def _openapi(base: str, timeout: int = 20) -> Optional[dict]:
+    for p in ("/openapi.json", "/docs/openapi.json", "/api/openapi.json"):
+        try:
+            r = requests.get(base.rstrip("/") + p, timeout=timeout)
+            if r.ok and "paths" in r.json(): return r.json()
+        except Exception: pass
+    return None
+
+
+def probe_vlm_endpoint(docs_base: str) -> Optional[dict]:
+    """Cetak semua path di Swagger (method + field body) — untuk memastikan mode/path/field yang dipakai FigureVLMEndpoint."""
+    spec = _openapi(docs_base)
+    if spec is None: print("openapi.json tidak terbaca dari", docs_base); return None
+    print(spec.get("info", {}).get("title"), spec.get("info", {}).get("version"))
+    comps = spec.get("components", {}).get("schemas", {})
+    for path, ops in spec["paths"].items():
+        for m, op in ops.items():
+            body = (op.get("requestBody") or {}).get("content", {})
+            fields = []
+            for ct, c in body.items():
+                sch = c.get("schema", {}); ref = sch.get("$ref", "")
+                if ref: sch = comps.get(ref.split("/")[-1], {})
+                fields.append(f"{ct}: {list((sch.get('properties') or {}).keys())}")
+            print(f"  {m.upper():6} {path:35} {op.get('summary') or ''}  {' ; '.join(fields)}")
+    return spec
+
+
+_TEXT_KEYS = ("text", "description", "deskripsi", "result", "output", "response", "answer", "generated_text", "content")
+
+
+def _resp_text(js) -> str:
+    """Teks jawaban dari JSON server: format OpenAI (choices[0].message.content) atau kunci umum (text/description/output/...)."""
+    if isinstance(js, str): return js
+    if isinstance(js, dict):
+        if js.get("choices"): return js["choices"][0].get("message", {}).get("content") or js["choices"][0].get("text", "")
+        for k in _TEXT_KEYS:
+            if isinstance(js.get(k), str): return js[k]
+        for x in js.values():
+            if isinstance(x, (dict, list)):
+                t = _resp_text(x)
+                if t: return t
+    if isinstance(js, list) and js: return _resp_text(js[0])
+    return ""
+
+
+class FigureVLMEndpoint:
+    def __init__(self, base_url: str, mode: str = "auto", docs_base: Optional[str] = None, model: Optional[str] = None,
+                 path: Optional[str] = None, image_field: Optional[str] = None, prompt_field: str = "prompt",
+                 api_key: Optional[str] = None, max_new_tokens: int = 400, max_pixels: int = 1_000_000,
+                 prompt: str = DESC_PROMPT, timeout: int = 180, retries: int = 3):
+        self.base, self.mode, self.model, self.path = base_url.rstrip("/"), mode, model, path
+        self.image_field, self.prompt_field, self.max_new_tokens, self.max_pixels = image_field, prompt_field, max_new_tokens, max_pixels
+        self.prompt, self.timeout, self.retries, self.last = prompt, timeout, retries, {}
+        self.s = requests.Session()
+        if api_key: self.s.headers["Authorization"] = f"Bearer {api_key}"
+        if self.mode == "auto": self._detect(docs_base or self.base)
+        if self.mode == "openai" and not self.model:
+            try: self.model = self.s.get(self.base + "/v1/models", timeout=20).json()["data"][0]["id"]
+            except Exception: self.model = VLM_MODEL_ID
+        self.model_id = f"{self.model or 'vlm'} @ {self.base}"
+        print(f"VLM endpoint: mode={self.mode} model={self.model} path={self.path or '/v1/chat/completions'} field={self.image_field}")
+
+    def _detect(self, docs_base: str):
+        spec = _openapi(docs_base) or _openapi(self.base)
+        paths = (spec or {}).get("paths", {})
+        if spec is None or any(p.rstrip("/").endswith("/chat/completions") for p in paths):
+            self.mode = "openai"; return                    # tanpa Swagger: anggap OpenAI-compatible (default vLLM)
+        comps = spec.get("components", {}).get("schemas", {})
+        for p, ops in paths.items():
+            op = ops.get("post")
+            if not op: continue
+            for ct, c in (op.get("requestBody") or {}).get("content", {}).items():
+                sch = c.get("schema", {}); ref = sch.get("$ref", "")
+                if ref: sch = comps.get(ref.split("/")[-1], {})
+                props = sch.get("properties") or {}
+                img = next((k for k, v in props.items() if v.get("format") == "binary" or k in ("file", "image", "img", "upload")), None)
+                if img and "multipart" in ct:
+                    self.mode, self.path = "custom", self.path or p
+                    self.image_field = self.image_field or img
+                    if self.prompt_field not in props:
+                        self.prompt_field = next((k for k in props if k in ("prompt", "question", "text", "instruction", "query")), None)
+                    return
+        raise RuntimeError("Tidak menemukan endpoint gambar di Swagger — jalankan probe_vlm_endpoint() lalu isi mode/path/image_field manual.")
+
+    def _prep(self, img: Image.Image) -> bytes:
+        img = img.convert("RGB"); w, h = img.size
+        if w * h > self.max_pixels:                       # sama dengan FigureVLM lokal: ≤ 1 MP
+            k = (self.max_pixels / (w * h)) ** 0.5; img = img.resize((max(28, int(w * k)), max(28, int(h * k))))
+        buf = io.BytesIO(); img.save(buf, "PNG"); return buf.getvalue()
+
+    def describe(self, img: Image.Image, max_new_tokens: Optional[int] = None) -> str:
+        png, t0, err = self._prep(img), time.time(), None
+        for attempt in range(self.retries):
+            try:
+                if self.mode == "openai":
+                    uri = "data:image/png;base64," + base64.b64encode(png).decode()
+                    body = {"model": self.model, "temperature": 0, "max_tokens": max_new_tokens or self.max_new_tokens,
+                            "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": uri}},
+                                                                      {"type": "text", "text": self.prompt}]}]}
+                    r = self.s.post(self.base + "/v1/chat/completions", json=body, timeout=self.timeout)
+                else:
+                    data = {self.prompt_field: self.prompt} if self.prompt_field else {}
+                    data["max_new_tokens"] = str(max_new_tokens or self.max_new_tokens)
+                    r = self.s.post(self.base + self.path, files={self.image_field: ("figure.png", png, "image/png")},
+                                    data=data, timeout=self.timeout)
+                if r.status_code in (429, 500, 502, 503, 504): raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+                r.raise_for_status()
+                js = r.json() if "json" in r.headers.get("content-type", "") else r.text
+                out = _resp_text(js).strip()
+                if "<think>" in out: out = out.split("</think>")[-1].strip()
+                usage = js.get("usage", {}) if isinstance(js, dict) else {}
+                self.last = {"tokens": usage.get("completion_tokens"), "in_tokens": usage.get("prompt_tokens"), "sec": round(time.time() - t0, 2)}
+                return out
+            except Exception as e:
+                err = e; time.sleep(2 * (attempt + 1))
+        raise RuntimeError(f"VLM endpoint gagal setelah {self.retries}x: {err}")
+
+    def close(self): self.s.close()
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 # ## 24. Baris perintah (pengganti bagian 24 notebook)
 # Langkah yang sama dengan notebook: ekstrak semua PDF (semua keluaran) → deskripsi gambar VLM (opsional, GPU) → statistik panjang llm2
 # (opsional) → bahan dataset SFT (opsional) → zip (opsional).
@@ -6401,8 +8047,10 @@ def list_pdfs(inputs: List[str]) -> List[str]:
     return sorted(out.values())
 
 
-def run_vlm(pdfs: List[str], out_dir: str, min_area: float = 2500, outputs: Optional[dict] = None) -> int:
-    """Deskripsi gambar Qwen3-VL-2B untuk PDF bergambar yang JSON detailnya sudah ada → `<nama>_vlm.json` + semua keluaran `_vlm`."""
+def run_vlm(pdfs: List[str], out_dir: str, min_area: float = 2500, outputs: Optional[dict] = None, make_vlm=None) -> int:
+    """Deskripsi gambar Qwen3-VL-2B untuk PDF bergambar yang JSON detailnya sudah ada → `<nama>_vlm.json` + semua keluaran `_vlm`.
+    make_vlm = fungsi tanpa argumen yang membuat objek VLM (bawaan: FigureVLM lokal; CLI memberi FigureVLMEndpoint bila ada URL)."""
+    make_vlm = make_vlm or FigureVLM
     targets = []
     for p in pdfs:
         jp = Path(out_dir) / f"{Path(p).stem}.json"
@@ -6414,7 +8062,7 @@ def run_vlm(pdfs: List[str], out_dir: str, min_area: float = 2500, outputs: Opti
     for p in targets:
         stem = Path(p).stem
         doc = json.loads((Path(out_dir) / f"{stem}.json").read_text(encoding="utf-8"))
-        vlm = vlm or FigureVLM()                                         # dimuat sekali (unduhan pertama beberapa menit)
+        vlm = vlm or make_vlm()                                          # dibuat sekali (model lokal: unduhan pertama beberapa menit)
         print(f"\n== {Path(p).name}")
         doc = describe_figures(doc, p, vlm, min_area=min_area)
         (Path(out_dir) / f"{stem}_vlm.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -6484,7 +8132,8 @@ def main(argv=None) -> int:
         "  python tor_extractor.py                                 # semua PDF di samples/ → output_json/\n"
         "  python tor_extractor.py D:\\TOR\\pdf -o hasil --zip       # folder lain, lalu zip\n"
         "  python tor_extractor.py a.pdf b.pdf --sft --stats         # + bahan SFT & statistik panjang\n"
-        "  python tor_extractor.py samples --vlm on                  # + deskripsi gambar Qwen3-VL-2B (GPU)"))
+        "  python tor_extractor.py samples --vlm-url https://<host-vlm>   # + deskripsi gambar lewat endpoint VLM\n"
+        "  python tor_extractor.py samples --vlm lokal               # + deskripsi gambar Qwen3-VL-2B lokal (GPU)"))
     ap.add_argument("inputs", nargs="*", default=["samples"], help="folder berisi PDF dan/atau berkas PDF (bawaan: samples)")
     ap.add_argument("-o", "--out", default="output_json", help="folder keluaran (bawaan: output_json)")
     ap.add_argument("--ulang", action="store_true", help="ekstrak ulang walau JSON detail sudah ada (bawaan: JSON yang ada dipakai ulang)")
@@ -6494,8 +8143,14 @@ def main(argv=None) -> int:
     ap.add_argument("--no-llm2", action="store_true", help="tanpa llm2/")
     ap.add_argument("--llm-format", choices=["bagian", "record"], default=CFG.get("llm_format", "bagian"),
                     help="format llm/: bagian (v23.3, bawaan) atau record (per section/tabel, format lama)")
-    ap.add_argument("--vlm", choices=["auto", "on", "off"], default="auto",
-                    help="deskripsi gambar Qwen3-VL-2B: auto = hanya bila GPU tersedia (bawaan), on = paksa, off = lewati")
+    ap.add_argument("--vlm", choices=["auto", "endpoint", "lokal", "on", "off"], default="auto",
+                    help="deskripsi gambar Qwen3-VL-2B: auto = endpoint bila --vlm-url/VLM_ENDPOINT_URL diisi, selain itu lokal bila GPU ada "
+                         "(bawaan); endpoint = paksa endpoint; lokal (= on) = paksa model lokal; off = lewati")
+    ap.add_argument("--vlm-url", default=os.environ.get("VLM_ENDPOINT_URL") or None,
+                    help="URL dasar endpoint VLM, mis. https://host-vlm (bawaan: env VLM_ENDPOINT_URL)")
+    ap.add_argument("--vlm-docs", default=os.environ.get("VLM_DOCS_URL") or None,
+                    help="host Swagger (/openapi.json) bila beda dengan --vlm-url (bawaan: env VLM_DOCS_URL)")
+    ap.add_argument("--vlm-key", default=os.environ.get("VLM_API_KEY") or None, help="Bearer token endpoint VLM (bawaan: env VLM_API_KEY)")
     ap.add_argument("--vlm-min-area", type=float, default=2500, help="gambar lebih kecil dari ini (pt²) dilewati VLM")
     ap.add_argument("--stats", action="store_true", help="statistik panjang bagian llm2 → llm2/_panjang.csv")
     ap.add_argument("--tokenizer", default="Qwen/Qwen3-4B", help="tokenizer untuk --stats")
@@ -6530,17 +8185,25 @@ def main(argv=None) -> int:
             shutil.rmtree(tmp, ignore_errors=True)
 
     # 2) deskripsi gambar (opsional)
-    use_vlm = a.vlm == "on"
-    if a.vlm == "auto":
-        try:
-            import torch; use_vlm = torch.cuda.is_available()
-        except Exception:
-            use_vlm = False
-    if use_vlm:
-        print("\n== deskripsi gambar (Qwen3-VL-2B)")
+    mode = {"on": "lokal"}.get(a.vlm, a.vlm)
+    if mode == "auto":
+        if a.vlm_url: mode = "endpoint"
+        else:
+            try:
+                import torch; mode = "lokal" if torch.cuda.is_available() else "off"
+            except Exception:
+                mode = "off"
+    if mode == "endpoint" and not a.vlm_url:
+        print("\n--vlm endpoint butuh --vlm-url atau env VLM_ENDPOINT_URL"); mode = "off"
+    if mode == "endpoint":
+        print(f"\n== deskripsi gambar (endpoint {a.vlm_url})")
+        run_vlm(pdfs, a.out, a.vlm_min_area, outputs,
+                make_vlm=lambda: FigureVLMEndpoint(a.vlm_url, mode="auto", docs_base=a.vlm_docs, api_key=a.vlm_key))
+    elif mode == "lokal":
+        print("\n== deskripsi gambar (Qwen3-VL-2B lokal)")
         run_vlm(pdfs, a.out, a.vlm_min_area, outputs)
     else:
-        print("\ndeskripsi gambar (VLM) dilewati" + (" — GPU tidak tersedia" if a.vlm == "auto" else ""))
+        print("\ndeskripsi gambar (VLM) dilewati" + (" — tanpa URL endpoint & tanpa GPU" if a.vlm == "auto" else ""))
 
     # 3) statistik panjang & bahan SFT (opsional)
     if a.stats:

@@ -14,9 +14,12 @@ openpyxl>=3.1            # ExtractorRAB: input .xlsx
 id-location-ner==0.1.2   # deteksi provinsi (gazetteer wilayah_indonesia.csv); opsional, ada fallback
 thefuzz>=0.22            # opsional, fallback ke difflib
 
+# Endpoint model (VLM & penilai TOR) + system prompt dari Hugging Face
+requests>=2.31
+
 # API
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart>=0.0.9
 
-# TIDAK dipasang: torch/transformers — VLM & model SFT berjalan di VPS terpisah (lewat endpoint HTTP)
+# TIDAK dipasang: torch/transformers — VLM (Qwen3-VL-2B) & penilai TOR (qwen3-4b-aitf-tim-a) berjalan di server terpisah (endpoint HTTP)

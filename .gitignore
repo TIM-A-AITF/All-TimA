@@ -1,5 +1,14 @@
 .env
+.venv/
+venv/
 data/
 workspace/
 __pycache__/
 *.pyc
+
+# data & hasil ekstraksi TOR (berisi dokumen asli — jangan di-commit)
+samples/
+Pasangan-tor-rab/
+output_json/
+hasil_tor.zip
+*.ipynb

@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pemeriksaan TOR & RAB</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#f4f6f8; --card:#ffffff; --fg:#1b2230; --muted:#5d6878; --line:#dde2e8; --soft:#eef1f5;
+  --accent:#1f56c3; --accent-fg:#ffffff; --accent-soft:rgba(31,86,195,.10);
+  --ok:#17733a; --ok-bg:rgba(23,115,58,.12); --no:#b42318; --no-bg:rgba(180,35,24,.10); --chk:#8a5a00; --chk-bg:rgba(176,118,0,.15);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#11151b; --card:#1a1f27; --fg:#e4e8ee; --muted:#98a3b3; --line:#2c333e; --soft:#222833;
+    --accent:#7ea4ff; --accent-fg:#0d1320; --accent-soft:rgba(126,164,255,.14);
+    --ok:#5cc985; --ok-bg:rgba(92,201,133,.14); --no:#ff8a7a; --no-bg:rgba(255,138,122,.13); --chk:#f0c050; --chk-bg:rgba(240,192,80,.15);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1320px;margin:0 auto;padding:20px 16px 48px}
+header.top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+h1{font-size:20px;margin:0}
+.sub{color:var(--muted);margin:2px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:12.5px;white-space:nowrap}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.8}
+.chip.ok{color:var(--ok);background:var(--ok-bg)} .chip.no{color:var(--no);background:var(--no-bg)} .chip.chk{color:var(--chk);background:var(--chk-bg)}
+.chip.plain::before{display:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:10px}
+.step{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-size:13px;font-weight:600}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:760px){.grid2{grid-template-columns:1fr}}
+.drop{display:block;border:1.5px dashed var(--line);border-radius:var(--radius);padding:14px;cursor:pointer;background:var(--soft);transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.drop b{display:block;margin-bottom:2px}
+.drop .hint{color:var(--muted);font-size:12.5px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.flist{list-style:none;margin:8px 0 0;padding:0}
+.flist li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;margin-top:4px;background:var(--card);border:1px solid var(--line);border-radius:6px;font-size:13px}
+.flist li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+button:hover,.btn:hover{border-color:var(--accent)}
+button:focus-visible,.btn:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.x{padding:0 6px;border:0;background:none;color:var(--muted);font-size:16px}
+button.tab{border-radius:8px}
+button.tab[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);max-width:100%}
+label.cb{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.progress{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--soft);display:none}
+.progress.show{display:block}
+.progress.err{background:var(--no-bg);color:var(--no)}
+.progress.done{background:var(--ok-bg);color:var(--ok)}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-1px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.muted{color:var(--muted)} .small{font-size:12.5px}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.kv{background:var(--soft);border-radius:8px;padding:8px 10px;min-width:0}
+.kv .k{font-size:12px;color:var(--muted)} .kv .v{overflow-wrap:anywhere}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.split.wide-right{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+@media (max-width:1000px){.split,.split.wide-right{grid-template-columns:1fr}}
+.pane{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;min-width:0;display:flex;flex-direction:column}
+.pane .ph{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:var(--soft);border-bottom:1px solid var(--line);font-weight:600}
+.pane .ph a{font-weight:400;font-size:12.5px;color:var(--accent)}
+.pane iframe{width:100%;height:72vh;border:0;background:#fff}
+.pane .pb{padding:12px;overflow:auto;max-height:72vh}
+.empty{padding:16px;color:var(--muted);text-align:center;background:var(--soft);border-radius:8px}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;vertical-align:top;padding:7px 9px;border-bottom:1px solid var(--line)}
+th{background:var(--soft);font-weight:600;position:sticky;top:0}
+tr:last-child td{border-bottom:0}
+td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+th.num{text-align:right}
+td.code{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+.badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12.5px;white-space:nowrap;font-weight:600}
+.s-ok{color:var(--ok);background:var(--ok-bg)} .s-no{color:var(--no);background:var(--no-bg)} .s-chk{color:var(--chk);background:var(--chk-bg)}
+.tipe{font-size:11px;padding:0 6px;border-radius:4px;background:var(--soft);color:var(--muted);margin-right:6px;text-transform:uppercase;letter-spacing:.03em}
+tr.node td{font-weight:600}
+details{border:1px solid var(--line);border-radius:8px;margin-top:8px;background:var(--card)}
+details>summary{cursor:pointer;padding:8px 12px;font-weight:600;list-style-position:inside}
+details>.db{padding:0 12px 12px}
+pre.ctx{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--mono);font-size:12.5px;background:var(--soft);padding:10px;border-radius:6px;margin:0;max-height:420px;overflow:auto}
+.box{border-left:3px solid var(--accent);background:var(--accent-soft);padding:10px 12px;border-radius:6px;margin:10px 0}
+.box.warn{border-color:var(--chk);background:var(--chk-bg)}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+tr.hide{display:none}
+.banner{padding:12px 14px;border-radius:8px;background:var(--chk-bg);color:var(--chk);margin-bottom:16px}
+h3{font-size:14.5px;margin:18px 0 6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Pemeriksaan TOR &amp; RAB</h1>
+      <p class="sub">Unggah dokumen → periksa hasil ekstraksi → periksa checklist</p>
+    </div>
+    <div class="chips" id="health" aria-label="Status layanan"><span class="chip plain">memeriksa layanan…</span></div>
+  </header>
+
+  <div class="banner" id="file-banner" hidden>
+    Halaman ini perlu dibuka lewat server API, bukan langsung dari berkas. Jalankan <code>uvicorn app.api:app --port 8000</code> lalu buka
+    <b>http://localhost:8000/</b>.
+  </div>
+
+  <!-- 1. Unggah -->
+  <section class="card" id="s-upload">
+    <h2><span class="step">1</span>Unggah TOR dan RAB</h2>
+    <div class="grid2">
+      <label class="drop" id="drop-tor">
+        <b>TOR / KAK</b><span class="hint">Satu berkas PDF. Klik atau seret berkas ke sini.</span>
+        <input type="file" id="in-tor" accept=".pdf,application/pdf">
+        <ul class="flist" id="list-tor"></ul>
+      </label>
+      <label class="drop" id="drop-rab">
+        <b>RAB</b><span class="hint">Satu atau beberapa berkas PDF. Klik atau seret berkas ke sini.</span>
+        <input type="file" id="in-rab" accept=".pdf,application/pdf" multiple>
+        <ul class="flist" id="list-rab"></ul>
+      </label>
+    </div>
+    <div class="row">
+      <label class="cb"><input type="checkbox" id="cb-vlm" checked> Deskripsikan gambar di TOR dengan VLM</label>
+    </div>
+    <div class="row">
+      <button class="primary" id="btn-run" disabled>Proses dokumen</button>
+      <span class="muted small" id="run-hint">Pilih minimal satu berkas.</span>
+    </div>
+    <div class="progress" id="progress" role="status" aria-live="polite"></div>
+    <details id="prev">
+      <summary>Buka hasil run sebelumnya</summary>
+      <div class="db row">
+        <select id="sel-run" aria-label="Run sebelumnya"><option value="">memuat…</option></select>
+        <button id="btn-open">Buka</button>
+        <button id="btn-refresh" title="Muat ulang daftar">Muat ulang daftar</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- ringkasan run -->
+  <section class="card" id="s-run" hidden>
+    <h2>Ringkasan run <span class="muted small" id="run-id"></span></h2>
+    <div class="summary" id="run-summary"></div>
+    <div class="row" id="run-actions"></div>
+  </section>
+
+  <!-- 2. Ekstraksi -->
+  <section class="card" id="s-ext" hidden>
+    <h2><span class="step">2</span>Hasil ekstraksi</h2>
+    <div class="row" style="margin-top:0">
+      <button class="tab" id="btn-ext-tor" aria-pressed="false">Cek hasil ekstraksi TOR</button>
+      <button class="tab" id="btn-ext-rab" aria-pressed="false">Cek hasil ekstraksi RAB</button>
+    </div>
+    <div id="ext-body"><p class="muted small" style="margin:12px 0 0">Pilih salah satu tombol di atas. PDF asli ditampilkan berdampingan dengan hasil ekstraksinya.</p></div>
+  </section>
+
+  <!-- 3. Checklist -->
+  <section class="card" id="s-ck" hidden>
+    <h2><span class="step">3</span>Checklist</h2>
+    <div class="row" style="margin-top:0">
+      <button class="tab" id="btn-ck-tor" aria-pressed="true">Checklist TOR</button>
+      <button class="tab" id="btn-ck-rab" aria-pressed="false">Checklist RAB</button>
+    </div>
+    <div id="ck-body"></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? (k.startsWith("aria-") ? "true" : "") : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rp = v => (v == null || v === "" || isNaN(Number(v))) ? "–" : "Rp" + Number(v).toLocaleString("id-ID");
+const num = v => (v == null || v === "") ? "" : (typeof v === "number" ? v.toLocaleString("id-ID") : String(v));
+const ST = { "Memenuhi": "s-ok", "Belum Memenuhi": "s-no", "Perlu Dicek": "s-chk" };
+const STATUSES = ["Memenuhi", "Belum Memenuhi", "Perlu Dicek"];
+const badge = s => h("span", { class: "badge " + (ST[s] || "s-chk"), text: s });
+
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  if (!r.ok) { let t = ""; try { t = (await r.text()).slice(0, 300); } catch (e) {} throw new Error(`HTTP ${r.status} ${t}`); }
+  return r.json();
+}
+
+// ---------------- state ----------------
+const S = { run: null, manifest: null, g: 0, ext: null, ck: "tor", rabIdx: 0, cache: new Map(), timer: null };
+const grp = () => (S.manifest && S.manifest.kelompok[S.g]) || null;
+const fileUrl = (p, unduh) => `/runs/${encodeURIComponent(S.run)}/berkas/${p.split("/").map(encodeURIComponent).join("/")}${unduh ? "?unduh=true" : ""}`;
+function getJSON(p) {
+  const key = S.run + "|" + p;
+  if (!S.cache.has(key)) S.cache.set(key, api(fileUrl(p)).catch(e => { S.cache.delete(key); throw e; }));
+  return S.cache.get(key);
+}
+
+// ---------------- status layanan ----------------
+async function loadHealth() {
+  const box = $("#health");
+  try {
+    const x = await api("/health?cek_endpoint=true");
+    const chip = (label, ok, info, warn) => h("span", { class: "chip " + (ok ? "ok" : warn ? "chk" : "no"), title: info || "" }, label);
+    box.replaceChildren(
+      chip("OCR " + (x.ocr ? "siap" : "tidak ada"), x.ocr, x.ocr_info),
+      chip("VLM " + (x.vlm_hidup ? "terhubung" : x.vlm_endpoint ? "tidak terhubung" : "belum diatur"), x.vlm_hidup, `${x.vlm_endpoint || "VLM_ENDPOINT_URL kosong"} — ${x.vlm_info || ""}`, !x.vlm_endpoint),
+      chip("Penilai " + (x.judge_hidup ? "terhubung" : x.judge_endpoint ? "tidak terhubung" : "belum diatur"), x.judge_hidup, `${x.judge_endpoint || "JUDGE_ENDPOINT_URL kosong"} — ${x.judge_info || ""}`, !x.judge_endpoint));
+  } catch (e) {
+    box.replaceChildren(h("span", { class: "chip no", title: e.message }, "API tidak dapat dihubungi"));
+  }
+}
+
+// ---------------- 1. unggah ----------------
+const sel = { tor: null, rab: [] };
+const isPdf = f => /\.pdf$/i.test(f.name) || f.type === "application/pdf";
+const size = b => b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+function renderFiles() {
+  const item = (f, rm) => h("li", {}, h("span", { title: f.name }, `${f.name} · ${size(f.size)}`),
+    h("button", { class: "x", type: "button", "aria-label": "Hapus " + f.name, onclick: ev => { ev.preventDefault(); rm(); renderFiles(); } }, "×"));
+  $("#list-tor").replaceChildren(...(sel.tor ? [item(sel.tor, () => { sel.tor = null; })] : []));
+  $("#list-rab").replaceChildren(...sel.rab.map((f, i) => item(f, () => sel.rab.splice(i, 1))));
+  const any = sel.tor || sel.rab.length;
+  $("#btn-run").disabled = !any;
+  $("#run-hint").textContent = !any ? "Pilih minimal satu berkas." :
+    `${sel.tor ? "1 TOR" : "tanpa TOR"} · ${sel.rab.length} RAB` + (!sel.tor ? " (checklist TOR dilewati)" : !sel.rab.length ? " (I.Q tidak bisa dibandingkan dengan RAB)" : "");
+}
+function addFiles(kind, files) {
+  const pdfs = [...files].filter(isPdf);
+  if (pdfs.length < files.length) alert("Hanya berkas PDF yang diterima.");
+  if (kind === "tor") { if (pdfs[0]) sel.tor = pdfs[0]; }
+  else for (const f of pdfs) if (!sel.rab.some(x => x.name === f.name && x.size === f.size)) sel.rab.push(f);
+  renderFiles();
+}
+for (const kind of ["tor", "rab"]) {
+  const input = $("#in-" + kind), zone = $("#drop-" + kind);
+  input.addEventListener("change", () => { addFiles(kind, input.files); input.value = ""; });
+  zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("over"); addFiles(kind, e.dataTransfer.files); });
+}
+
+function progress(kind, ...content) {
+  const p = $("#progress");
+  p.className = "progress show" + (kind === "err" ? " err" : kind === "done" ? " done" : "");
+  p.replaceChildren(...(kind === "run" ? [h("span", { class: "spin", "aria-hidden": "true" })] : []), ...content);
+}
+
+$("#btn-run").addEventListener("click", async () => {
+  const fd = new FormData();
+  if (sel.tor) fd.append("tor", sel.tor);
+  for (const f of sel.rab) fd.append("rab", f);
+  $("#btn-run").disabled = true;
+  progress("run", "Mengunggah berkas…");
+  try {
+    const r = await api(`/runs?vlm=${$("#cb-vlm").checked}`, { method: "POST", body: fd });
+    await poll(r.run_id);
+  } catch (e) {
+    progress("err", "Gagal mengunggah: " + e.message);
+  } finally {
+    $("#btn-run").disabled = !(sel.tor || sel.rab.length);
+  }
+});
+
+async function poll(id) {
+  const t0 = Date.now(); let tahap = "menunggu antrean", fails = 0;
+  clearInterval(S.timer);
+  const tick = () => progress("run", `Memproses (${Math.round((Date.now() - t0) / 1000)} dtk): ${tahap}`);
+  S.timer = setInterval(tick, 1000); tick();
+  try {
+    for (;;) {
+      let s;
+      try { s = await api(`/runs/${encodeURIComponent(id)}`); fails = 0; }
+      catch (e) { if (++fails > 5) throw e; await sleep(2000); continue; }
+      if (s.status === "selesai") {
+        clearInterval(S.timer);
+        progress("done", `Selesai dalam ${Math.round((Date.now() - t0) / 1000)} dtk. Hasil ditampilkan di bawah.`);
+        await openRun(id, s); loadRuns(); return;
+      }
+      if (s.status === "gagal") { clearInterval(S.timer); progress("err", "Run gagal: " + (s.error || "tanpa keterangan")); return; }
+      tahap = s.tahap || s.status || tahap;
+      await sleep(1500);
+    }
+  } catch (e) { clearInterval(S.timer); progress("err", "Status run tidak dapat dibaca: " + e.message); }
+}
+
+async function loadRuns() {
+  const s = $("#sel-run");
+  try {
+    const runs = await api("/runs");
+    s.replaceChildren(...(runs.length ? runs.map(r => h("option", { value: r.run_id },
+      `${r.run_id} · ${r.status || "?"} · ${(r.berkas || []).join(", ").slice(0, 90)}`)) : [h("option", { value: "" }, "belum ada run")]));
+  } catch (e) { s.replaceChildren(h("option", { value: "" }, "daftar run tidak terbaca")); }
+}
+$("#btn-open").addEventListener("click", () => { const id = $("#sel-run").value; if (id) openRun(id); });
+$("#btn-refresh").addEventListener("click", loadRuns);
+
+// ---------------- run ----------------
+async function openRun(id, st) {
+  try { st = st || await api(`/runs/${encodeURIComponent(id)}`); }
+  catch (e) { progress("err", "Run tidak dapat dibuka: " + e.message); return; }
+  if (st.status !== "selesai" || !st.manifest) {
+    if (st.status === "berjalan" || st.status === "menunggu") return poll(id);
+    progress("err", `Run ${id} berstatus ${st.status}` + (st.error ? ": " + st.error : "")); return;
+  }
+  const q = new URLSearchParams(location.hash.slice(1)), same = q.get("run") === id;
+  S.run = id; S.manifest = st.manifest; S.g = same ? Math.min(+q.get("k") || 0, st.manifest.kelompok.length - 1) : 0; S.rabIdx = 0;
+  for (const s of ["#s-run", "#s-ext", "#s-ck"]) $(s).hidden = false;
+  renderRun();
+  setExt(same && ["tor", "rab"].includes(q.get("ext")) ? q.get("ext") : null);
+  setCk(same && q.get("ck") === "rab" ? "rab" : "tor");
+}
+
+function saveHash() {                 // tautan langsung ke tampilan ini: #run=<id>&k=<kelompok>&ext=tor|rab&ck=tor|rab
+  if (!S.run) return;
+  const q = new URLSearchParams({ run: S.run });
+  if (S.g) q.set("k", S.g);
+  if (S.ext) q.set("ext", S.ext);
+  if (S.ck !== "tor") q.set("ck", S.ck);
+  history.replaceState(null, "", "#" + q.toString());
+}
+
+function renderRun() {
+  const m = S.manifest, ep = m.endpoint || {}, v = m.versi || {};
+  $("#run-id").textContent = S.run;
+  const epText = x => !x ? "–" : x.status === "siap" ? `siap · ${x.model || ""}` : `${x.status}${x.alasan ? " — " + x.alasan : ""}`;
+  const kv = (k, val, cls) => h("div", { class: "kv" }, h("div", { class: "k", text: k }), h("div", { class: "v " + (cls || "") }, val));
+  const vlmFig = (m.berkas || []).filter(b => b.vlm && b.vlm.gambar).map(b => `${b.vlm.dideskripsikan || 0}/${b.vlm.gambar} gambar`).join(", ");
+  $("#run-summary").replaceChildren(
+    kv("Berkas", (m.berkas || []).map(b => h("div", {}, h("span", { class: "tipe", text: b.jenis || "?" }), b.berkas,
+      b.jenis_dari === "otomatis" ? h("span", { class: "muted small", text: " (jenis dikenali otomatis)" }) : null,
+      b.error ? h("div", { class: "small", style: "color:var(--no)", text: b.error }) : null))),
+    kv("VLM (deskripsi gambar)", [epText(ep.vlm), vlmFig ? h("div", { class: "muted small", text: "dideskripsikan: " + vlmFig }) : null]),
+    kv("Model penilai TOR", [epText(ep.penilai), h("div", { class: "muted small", text: "system prompt: " + (ep.system_prompt || "–") })]),
+    kv("Versi", h("div", { class: "small" }, `ekstraktor ${v.tor_extractor || "–"}`, h("br"), `parser RAB ${v.rab_parser || "–"} · checklist RAB ${v.checklist_rab || "–"}`)));
+  const acts = [h("a", { class: "btn", href: `/runs/${encodeURIComponent(S.run)}/zip` }, "Unduh ZIP semua hasil")];
+  if (m.kelompok.length > 1) {
+    const s = h("select", { "aria-label": "Kelompok", onchange: e => { S.g = +e.target.value; S.rabIdx = 0; setExt(S.ext); setCk(S.ck); } },
+      m.kelompok.map((g, i) => h("option", { value: i }, `${g.folder}: ${g.TOR || "tanpa TOR"} · ${g.RAB.length} RAB`)));
+    s.value = S.g;
+    acts.unshift(h("label", { class: "cb" }, "Kelompok:", s));
+  }
+  const g = grp(), rk = g && g.lokasi && g.lokasi.keluaran || {};
+  if (rk["ringkasan.html"]) acts.push(h("a", { class: "btn", href: fileUrl(rk["ringkasan.html"]), target: "_blank", rel: "noopener" }, "ringkasan.html"));
+  $("#run-actions").replaceChildren(...acts);
+}
+
+// ---------------- 2. ekstraksi ----------------
+function setExt(which) {
+  S.ext = which;
+  $("#btn-ext-tor").setAttribute("aria-pressed", which === "tor");
+  $("#btn-ext-rab").setAttribute("aria-pressed", which === "rab");
+  if (which === "tor") renderExtTor(); else if (which === "rab") renderExtRab();
+  else $("#ext-body").replaceChildren(h("p", { class: "muted small", style: "margin:12px 0 0", text: "Pilih salah satu tombol di atas. PDF asli ditampilkan berdampingan dengan hasil ekstraksinya." }));
+  saveHash();
+}
+$("#btn-ext-tor").addEventListener("click", () => setExt(S.ext === "tor" ? null : "tor"));
+$("#btn-ext-rab").addEventListener("click", () => setExt(S.ext === "rab" ? null : "rab"));
+
+const pane = (title, link, body) => h("div", { class: "pane" },
+  h("div", { class: "ph" }, h("span", { text: title }), link ? h("a", { href: link, target: "_blank", rel: "noopener" }, "buka di tab baru") : null), body);
+const frame = (title, url) => pane(title, url, url ? h("iframe", { src: /\.pdf$/i.test(decodeURIComponent(url)) ? url + "#view=FitH" : url, title, loading: "lazy" })
+  : h("div", { class: "pb" }, h("div", { class: "empty", text: "Berkas tidak tersedia." })));
+const loading = () => h("div", { class: "empty", text: "memuat…" });
+
+async function renderExtTor() {
+  const body = $("#ext-body"), g = grp(), L = g && g.lokasi && g.lokasi.tor;
+  if (!L) { body.replaceChildren(h("div", { class: "empty", style: "margin-top:12px", text: "Tidak ada TOR pada kelompok ini." })); return; }
+  const b = (S.manifest.berkas || []).find(x => x.berkas === g.TOR) || {}, vlm = b.vlm || {};
+  const info = h("div", { class: "chips", style: "margin-top:12px" },
+    h("span", { class: "chip plain", text: g.TOR }),
+    h("span", { class: "chip plain", text: `${b.halaman ?? "?"} halaman` }),
+    h("span", { class: "chip " + (b.status === "ok" ? "ok" : "chk"), title: "status ekstraksi; perlu_review = ada blok yang perlu diperiksa manusia", text: `ekstraksi: ${b.status || "?"}` }),
+    h("span", { class: "chip " + (vlm.status === "ok" ? "ok" : vlm.gambar ? "chk" : "plain"), text: vlm.gambar ? `gambar dideskripsikan ${vlm.dideskripsikan || 0}/${vlm.gambar}` : "tanpa gambar" }),
+    h("span", { class: "chip " + (b.ro ? "ok" : "chk"), title: "kode RO dddd.XXX.ddd di isi TOR — dipakai mencocokkan RAB untuk I.Q", text: `kode RO di isi TOR: ${b.ro || "tidak ditemukan"}` }));
+  const llmBox = h("div", {}, loading());
+  body.replaceChildren(info,
+    h("div", { class: "split" }, frame("PDF asli", fileUrl(L.pdf)), frame("Laporan ekstraksi (JSON detail → HTML)", L.html && fileUrl(L.html))),
+    h("div", { class: "row" }, L.json ? h("a", { class: "btn", href: fileUrl(L.json, true) }, "Unduh JSON detail TOR") : null),
+    h("h3", { text: "Isi bagian yang dinilai model & dikirim ke Tim B (llm_tor.json)" }),
+    h("p", { class: "muted small", style: "margin:0", text: "Teks inilah yang dibaca model penilai untuk butir I.M–I.R. Tabel dibungkus [table]…[/table]; deskripsi gambar VLM ditandai \"perlu verifikasi\"." }),
+    llmBox);
+  const p = g.lokasi.keluaran && g.lokasi.keluaran["llm_tor.json"];
+  if (!p) { llmBox.replaceChildren(h("div", { class: "empty", text: "llm_tor.json tidak tersedia." })); return; }
+  try {
+    const secs = await getJSON(p);
+    llmBox.replaceChildren(...(secs.length ? secs.map(s => h("details", {},
+      h("summary", {}, s.section_title, h("span", { class: "muted small", text: ` · ${(s.context || "").length.toLocaleString("id-ID")} karakter` })),
+      h("div", { class: "db" }, h("pre", { class: "ctx", text: s.context || "(kosong)" })))) : [h("div", { class: "empty", text: "Tidak ada bagian I.M–I.R yang judulnya ditemukan." })]));
+  } catch (e) { llmBox.replaceChildren(h("div", { class: "empty", text: "Gagal memuat: " + e.message })); }
+}
+
+const META = [["tahun_anggaran", "Tahun anggaran"], ["kementerian", "Kementerian/Lembaga"], ["unit_eselon2_satker", "Unit Eselon II/Satker"],
+  ["program", "Program"], ["kegiatan", "Kegiatan"], ["sasaran_kegiatan", "Sasaran kegiatan"], ["indikator_kinerja_kegiatan", "Indikator kinerja kegiatan"],
+  ["kro", "KRO"], ["kro_tabel", "KRO (baris tabel)"], ["ro", "RO"], ["ro_tabel", "RO (baris tabel)"], ["volume", "Volume"], ["satuan_ukur", "Satuan ukur"],
+  ["alokasi_dana", "Alokasi dana"], ["jumlah_total_tercantum", "Jumlah total tercantum"]];
+const MONEY = new Set(["alokasi_dana", "jumlah_total_tercantum"]);
+const SKIP = new Set(["nama_file", "volume_teks", "alokasi_dana_teks", "penanggung_jawab"]);
+const fmtVal = (k, v) => v == null || v === "" ? h("span", { class: "muted", text: "(kosong)" }) :
+  MONEY.has(k) ? rp(v) : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : typeof v === "boolean" ? (v ? "ya" : "tidak") : String(v);
+
+function strukturRows(nodes, depth, out) {
+  for (const n of nodes || []) {
+    out.push({ n, depth });
+    for (const it of n.items || []) out.push({ it, depth: depth + 1 });
+    strukturRows(n.children, depth + 1, out);
+  }
+  return out;
+}
+
+async function renderExtRab() {
+  const body = $("#ext-body"), g = grp(), list = (g && g.lokasi && g.lokasi.rab) || [];
+  if (!list.length) { body.replaceChildren(h("div", { class: "empty", style: "margin-top:12px", text: "Tidak ada RAB pada kelompok ini." })); return; }
+  const i = Math.min(S.rabIdx, list.length - 1), r = list[i];
+  const pick = list.length > 1 ? h("div", { class: "row" }, list.map((x, j) => h("button", { class: "tab", "aria-pressed": j === i, onclick: () => { S.rabIdx = j; renderExtRab(); } }, x.nama))) : null;
+  const right = h("div", { class: "pb" }, loading());
+  body.replaceChildren(...[pick, h("div", { class: "split wide-right" }, frame("PDF asli", fileUrl(r.pdf)), pane("Hasil ekstraksi RAB", fileUrl(r.json), right)),
+    h("div", { class: "row" }, h("a", { class: "btn", href: fileUrl(r.json, true) }, "Unduh JSON RAB"))].filter(Boolean));
+  try {
+    const cj = await getJSON(r.json), m = cj.metadata || {}, pj = m.penanggung_jawab || {};
+    const keys = META.filter(([k]) => k in m).concat(Object.keys(m).filter(k => !SKIP.has(k) && !META.some(([x]) => x === k)).map(k => [k, k]));
+    const metaT = h("div", { class: "tw" }, h("table", {}, h("tbody", {}, keys.map(([k, lab]) => h("tr", {}, h("th", { style: "width:38%;position:static", text: lab }), h("td", {}, fmtVal(k, m[k])))))));
+    const pjT = h("div", { class: "tw" }, h("table", {}, h("tbody", {},
+      [["Nama", pj.nama], ["Jabatan", pj.jabatan], ["NIP", pj.nip], ["NIP valid (18 digit)", pj.nip_valid], ["Tanda tangan terdeteksi", pj.tanda_tangan],
+       ["Tanda tangan elektronik", pj.tanda_tangan_elektronik]].map(([k, v]) => h("tr", {}, h("th", { style: "width:38%;position:static", text: k }), h("td", {}, fmtVal(k, v)))))));
+    const rows = strukturRows(cj.struktur, 0, []);
+    const strT = h("div", { class: "tw" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Uraian", "Volume", "Satuan", "Harga satuan", "Jumlah"].map((x, j) => h("th", { class: j ? "num" : null, text: x })))),
+      h("tbody", {}, rows.map(({ n, it, depth }) => n ?
+        h("tr", { class: "node" },
+          h("td", { style: `padding-left:${9 + depth * 12}px` }, h("span", { class: "tipe", text: n.tipe || "" }),
+            (n.kode || n.label) ? h("code", { class: "small", text: (n.kode || n.label) + " " }) : null, n.uraian || ""),
+          h("td", { class: "num", text: num(n.volume_suboutput) }), h("td", {}), h("td", {}), h("td", { class: "num", text: n.jumlah_tercantum != null ? rp(n.jumlah_tercantum) : "" })) :
+        h("tr", {},
+          h("td", { style: `padding-left:${9 + depth * 12}px` }, it.uraian || "", it.rincian_perhitungan ? h("div", { class: "muted small", text: it.rincian_perhitungan }) : null),
+          h("td", { class: "num", text: num(it.volume) }), h("td", { text: it.satuan || "" }), h("td", { class: "num", text: it.harga_satuan != null ? rp(it.harga_satuan) : "" }),
+          h("td", { class: "num", text: it.jumlah != null ? rp(it.jumlah) : "" }))))));
+    const warn = (cj.peringatan || []).length ? h("div", { class: "box warn" }, h("b", { text: "Peringatan ekstraksi" }), h("ul", { style: "margin:4px 0 0;padding-left:18px" }, cj.peringatan.map(w => h("li", { text: w })))) : null;
+    right.replaceChildren(...[h("div", { class: "muted small", text: `parser ${cj.parser_version || "?"} · ${rows.filter(x => x.it).length} item rincian` }),
+      warn, h("h3", { text: "Metadata (kop RAB)" }), metaT, h("h3", { text: "Penanggung jawab" }), pjT,
+      h("h3", { text: "Struktur anggaran (KRO › RO › komponen › akun › item)" }), rows.length ? strT : h("div", { class: "empty", text: "Struktur kosong." })].filter(Boolean));
+  } catch (e) { right.replaceChildren(h("div", { class: "empty", text: "Gagal memuat: " + e.message })); }
+}
+
+// ---------------- 3. checklist ----------------
+function setCk(which) {
+  S.ck = which;
+  $("#btn-ck-tor").setAttribute("aria-pressed", which === "tor");
+  $("#btn-ck-rab").setAttribute("aria-pressed", which === "rab");
+  (which === "tor" ? renderCkTor : renderCkRab)();
+  saveHash();
+}
+$("#btn-ck-tor").addEventListener("click", () => setCk("tor"));
+$("#btn-ck-rab").addEventListener("click", () => setCk("rab"));
+
+function counts(ring) {
+  return h("div", { class: "chips" }, STATUSES.map(s => h("span", { class: "chip " + { "Memenuhi": "ok", "Belum Memenuhi": "no", "Perlu Dicek": "chk" }[s], text: `${s} ${(ring || {})[s] ?? 0}` })));
+}
+function filterBar(table) {
+  const bar = h("div", { class: "filters", role: "group", "aria-label": "Saring status" });
+  const set = f => {
+    for (const b of bar.children) b.setAttribute("aria-pressed", b.dataset.f === f);
+    for (const tr of table.querySelectorAll("tbody>tr[data-status]")) tr.classList.toggle("hide", f !== "semua" && tr.dataset.status !== f);
+  };
+  for (const f of ["semua", ...STATUSES]) bar.append(h("button", { class: "tab", "data-f": f, "aria-pressed": f === "semua", onclick: () => set(f) }, f === "semua" ? "Semua" : f));
+  return bar;
+}
+function detailTable(d, title) {
+  if (!d || !(d.rows || []).length) return null;
+  return h("details", {}, h("summary", {}, `${title} · ${d.rows.length} baris`), h("div", { class: "db" }, h("div", { class: "tw" }, h("table", {},
+    h("thead", {}, h("tr", {}, (d.headers || []).map(x => h("th", { text: String(x) })))),
+    h("tbody", {}, d.rows.map(row => h("tr", {}, row.map(c => h("td", { text: c == null ? "" : String(c) })))))))));
+}
+function ckTable(rows) {
+  const table = h("table", {},
+    h("thead", {}, h("tr", {}, ["Kode", "Butir", "Status", "Penilai", "Reasoning", "Saran"].map(x => h("th", { text: x })))),
+    h("tbody", {}, rows.map(r => h("tr", { "data-status": r.status },
+      h("td", { class: "code", text: r.kode }),
+      h("td", { style: "min-width:150px" }, r.butir, r.biaya ? h("div", { class: "muted small", text: "biaya TOR: " + rp(r.biaya) }) : null,
+        r.biaya_rab ? h("div", { class: "muted small", text: "total RAB: " + rp(r.biaya_rab) }) : null),
+      h("td", {}, badge(r.status)),
+      h("td", { class: "muted small", text: r.penilai || "" }),
+      h("td", { style: "min-width:280px" }, r.reasoning || "", detailTable(r.detail, "Detail"), detailTable(r.ringkasan_detail, "Ringkasan")),
+      h("td", { style: "min-width:180px", text: r.saran || "" })))));
+  return table;
+}
+
+async function renderCkTor() {
+  const body = $("#ck-body"), g = grp(), p = g && g.lokasi && g.lokasi.keluaran && g.lokasi.keluaran["checklist_tor.json"];
+  if (!p) { body.replaceChildren(h("div", { class: "empty", style: "margin-top:12px", text: g && g.checklist_tor_error ? "Checklist TOR gagal: " + g.checklist_tor_error : "Tidak ada TOR pada kelompok ini." })); return; }
+  body.replaceChildren(loading());
+  try {
+    const res = await getJSON(p), b = res.banding_rab || {};
+    const table = ckTable(res.checklist || []);
+    const banding = h("div", { class: "box" + (b.status === "sama" && b.ro_cocok ? "" : " warn") },
+      h("b", { text: "Banding biaya TOR vs RAB (butir I.Q)" }),
+      h("div", {}, `Biaya TOR: ${rp(b.biaya_tor)} · Total RAB: ${rp(b.total_rab)} · hasil: ${b.status || "–"} · RO cocok: ${b.ro_cocok ? "ya" : "tidak"}`),
+      b.catatan ? h("div", { class: "small muted", text: b.catatan }) : null,
+      b.peringatan ? h("div", { class: "small", text: "Peringatan: " + b.peringatan }) : null);
+    const raw = (res.model_raw || []).length ? h("details", {}, h("summary", {}, `Jawaban mentah model per unit (${res.model_raw.length} unit)`),
+      h("div", { class: "db" }, res.model_raw.map(u => h("div", { style: "margin-top:10px" },
+        h("div", { class: "small" }, h("b", { text: "unit " + u.unit }), ` · butir ${u.codes.join(", ")} · terbaca: ${(u.terbaca || []).join(", ") || "tidak ada"}`),
+        h("pre", { class: "ctx", text: (u.raw || "").trim() || "(jawaban kosong — endpoint gagal / prompt terlalu panjang)" }))))) : null;
+    body.replaceChildren(...[
+      h("div", { class: "row", style: "justify-content:space-between" }, h("div", {}, h("b", { text: res.source_file }), h("div", { class: "muted small", text: "penilai: " + (res.model || "tidak tersedia") })), counts(res.ringkasan)),
+      banding, filterBar(table), h("div", { class: "tw" }, table), raw,
+      h("div", { class: "row" }, h("a", { class: "btn", href: fileUrl(p, true) }, "Unduh checklist_tor.json"))].filter(Boolean));
+  } catch (e) { body.replaceChildren(h("div", { class: "empty", text: "Gagal memuat: " + e.message })); }
+}
+
+async function renderCkRab() {
+  const body = $("#ck-body"), g = grp(), p = g && g.lokasi && g.lokasi.keluaran && g.lokasi.keluaran["checklist_rab.json"];
+  if (!p) { body.replaceChildren(h("div", { class: "empty", style: "margin-top:12px", text: "Tidak ada checklist RAB pada kelompok ini." })); return; }
+  body.replaceChildren(loading());
+  try {
+    const list = await getJSON(p);
+    body.replaceChildren(...list.map(res => {
+      const table = ckTable(res.checklist || []);
+      const warn = (res.peringatan_ekstraksi || []).length ? h("div", { class: "box warn" }, h("b", { text: "Peringatan ekstraksi RAB" }),
+        h("ul", { style: "margin:4px 0 0;padding-left:18px" }, res.peringatan_ekstraksi.map(w => h("li", { text: w })))) : null;
+      return h("div", { style: "margin-top:14px" },
+        h("div", { class: "row", style: "justify-content:space-between" }, h("div", {}, h("b", { text: res.nama }),
+          h("div", { class: "muted small", text: `engine ${res.engine_version || "?"} · parser ${res.parser_version || "?"}` })), counts(res.ringkasan)),
+        warn, filterBar(table), h("div", { class: "tw" }, table));
+    }), h("div", { class: "row" }, h("a", { class: "btn", href: fileUrl(p, true) }, "Unduh checklist_rab.json")));
+  } catch (e) { body.replaceChildren(h("div", { class: "empty", text: "Gagal memuat: " + e.message })); }
+}
+
+// ---------------- mulai ----------------
+if (location.protocol === "file:") {
+  $("#file-banner").hidden = false; $("#btn-run").disabled = true;
+  $("#health").replaceChildren(h("span", { class: "chip no", text: "dibuka dari berkas" }));
+} else {
+  loadHealth(); loadRuns(); renderFiles();
+  const run = new URLSearchParams(location.hash.slice(1)).get("run");
+  if (run) openRun(run);
+}
+</script>
+</body>
+</html>

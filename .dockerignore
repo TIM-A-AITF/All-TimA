@@ -10,3 +10,8 @@ workspace/
 **/input/
 **/output_json/
 **/samples/
+.venv/
+venv/
+Pasangan-tor-rab/
+*.ipynb
+.env.*
