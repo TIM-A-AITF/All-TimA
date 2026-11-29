@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 r"""Ekstraktor TOR/KAK PDF → JSON detail + HTML + format LLM + checklist berbasis aturan (25 butir) + LLM2 + bahan SFT.
-Versi 2026-11-29.perbaikan-v23.8. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah dua bagian dari
-notebook tor_rab_checklist_integrated_v23_6_using_endpoint.ipynb: tambalan pengurai biaya ribuan-koma (bagian 19, `_COST_NUM`/`_cost_value`) dan
-bagian 23.3 `FigureVLMEndpoint` (VLM lewat endpoint). Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang kedua tambahan itu.
+Versi 2026-11-29.perbaikan-v23.8+label-risiko. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah:
+  1. tambalan pengurai biaya ribuan-koma (bagian 19, `_COST_NUM`/`_cost_value`) — dari notebook tor_rab_checklist_integrated_v23_6_using_endpoint;
+  2. bagian 23.3 `FigureVLMEndpoint` (VLM lewat endpoint) — dari notebook yang sama;
+  3. label eksplisit Manajemen Risiko (bagian 19, `_CK_EXPLICIT_RE`/`_ck_explicit_rx`): judul tabel / "Label : nilai" harus menyebut Manajemen
+     Risiko — kalimat "Risiko Layanan X antara lain:" di atas tabel tidak lagi dihitung label (I.R tidak lolos dan tidak dinilai model).
+Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang ketiga tambahan itu.
 
 Pasang paket (sekali):
     pip install pdfplumber pypdfium2 pillow numpy opencv-python-headless pytesseract pandas tabulate lxml matplotlib requests
@@ -117,7 +120,7 @@ from PIL import Image
 from pdfminer.pdftypes import resolve1
 
 SCHEMA_VERSION = "1.1"
-EXTRACTOR_VERSION = "2026-11-29.perbaikan-v23.8"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
+EXTRACTOR_VERSION = "2026-11-29.perbaikan-v23.8+label-risiko"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
 
 CFG = {
     "render_dpi": 200,               # render halaman untuk crop aset
@@ -6219,6 +6222,19 @@ _CK_QUESTION = {**{k: f"Apakah di dalam TOR terdapat informasi {n}?" for k, n, _
                 "nip": "Apakah di dalam TOR terdapat informasi NIP?"}
 _CK_LABEL_RE = [(k, re.compile(rf"(?:{p})", re.I)) for k, _n, p in _CK_LABEL]
 _CK_SEC_RE = {k: re.compile(rf"^(?:{p})\b", re.I) for k, _n, p, _par in _CK_SECTION}
+# Integrasi: label EKSPLISIT untuk jalur di luar judul bagian (judul tabel tanpa nomor, "Label : nilai"). Pola judul bagian Manajemen Risiko
+# sengaja longgar ("Risiko dan Mitigasi", "Program Risk"); di luar judul bagian, kalimat pengantar tabel "Risiko Layanan X antara lain:" BUKAN
+# label Manajemen Risiko → butir tidak lolos dan tidak dinilai model. Yang diterima: "Manajemen Risiko/Resiko" (+ salah ketik yang sama dengan
+# pola bagian), "Manajemen Risk", "Risk Management", "Summary/Ringkasan Manajemen Risiko …".
+_CK_EXPLICIT_RE = {"manajemen_risiko": re.compile(r"^(?:(?:summary|ringkasan|rangkuman)\s+)?(?:ma?n[a-z]{0,3}j[ae]?m[ae]n\s+r[ie]s[ie]ko|"
+                                                  r"manajemen\s+risk|risk\s+management)\b", re.I)}
+
+
+def _ck_explicit_rx(k: str):
+    """Pola label untuk jalur judul tabel & "Label : nilai": pola eksplisit bila ada (Manajemen Risiko), selain itu pola bagian."""
+    return _CK_EXPLICIT_RE.get(k, _CK_SEC_RE[k])
+
+
 _CK_NUM_PREFIX = re.compile(r"^\s*((\d{1,2}(\.\d{1,2})*|[ivxlc]{1,5}|[a-z])\s?[.)]|[-•●▪*])\s*", re.I)   # v23.6: "A . Latar Belakang"
 _CK_EMPTY = re.compile(r"^[\s\-–—_.…:/]*$|^(n/?a|tidak ada|belum ada|kosong|tbd|-+)$", re.I)
 _CK_REG_RE = re.compile(r"\b(undang[\s-]*undang|uu|peraturan\s+(pemerintah|presiden|menteri|daerah|kepala|badan|lembaga|direktur)|perpres|permen\w*|pmk|"
@@ -6367,7 +6383,7 @@ def _ck_time_head(blocks: List[dict], outline: List[dict], o: dict) -> bool:
 def _ck_caption_blocks(blocks: List[dict], k: str) -> List[dict]:
     """v23.6: judul TABEL tanpa nomor ("Summary Manajemen Resiko Eselon I") — paragraf pendek (<= 10 kata) yang cocok dengan pola bagian `k`
     dan TEPAT diikuti tabel → [paragraf, tabel, (judul tabel berikutnya yang cocok, tabel), …]; [] bila tidak ada."""
-    rx = _CK_SEC_RE[k]; out: List[dict] = []; i = 0
+    rx = _ck_explicit_rx(k); out: List[dict] = []; i = 0                      # integrasi: I.R hanya judul tabel yang menyebut Manajemen Risiko
     while i < len(blocks):
         b = blocks[i]
         if (b["type"] == "paragraph" and not b.get("signature_context") and len((b.get("text") or "").split()) <= 10
@@ -6553,7 +6569,7 @@ def checklist_review(doc: dict) -> dict:
             det[k] = _ck_item(bool(cont), _ck_snip(cont), [hb["id"]] + [b["id"] for b in cont], _ck_pages([hb] + cont), "judul_bagian",
                               catatan=None if cont else "judul ada tetapi isinya kosong", judul=clean(hb.get("text") or ""))
             continue
-        lab = [e for e in entries if _CK_SEC_RE[k].match(_ck_norm_label(e["label"])) and e["nilai"]]
+        lab = [e for e in entries if _ck_explicit_rx(k).match(_ck_norm_label(e["label"])) and e["nilai"]]
         if lab:
             e = lab[0]; det[k] = _ck_item(True, e["nilai"], [e["blok"]], [e["halaman"]], "label"); continue
         cap = _ck_caption_blocks(blocks, k)                                      # v23.6: judul tabel tanpa nomor tepat di atas tabel

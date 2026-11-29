@@ -438,7 +438,10 @@ def merge_results(fields: Dict[str, dict], answers: Dict[str, dict], recs: Dict[
     for code, f in fields.items():
         if code in UNIT_NAMES and code not in ("I.M.1", "I.O.1"):                          # butir model
             r = recs.get(code) or {}
-            if not f["label_found"]:
+            if not f["label_found"] and f["present"]:                                       # integrasi: isi tersirat tanpa label
+                put(code, False, "aturan", f"Informasi terkait {f['label']} ditemukan di TOR, tetapi label/judul {f['label']} tidak ada, "
+                                           f"sehingga butir ini tidak dinilai model.", f"Cantumkan bagian {f['label']} dengan judul yang jelas.")
+            elif not f["label_found"]:
                 put(code, False, "aturan", f"Label atau bagian {f['label']} tidak terdeteksi di TOR.", f"Tambahkan bagian {f['label']} dengan judul yang jelas.")
             elif not _judged(dict(r, label_found=f["label_found"], present=f["present"], context=f["value"])):
                 put(code, False, "aturan", *(_rule_reason(f)))
