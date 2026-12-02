@@ -771,7 +771,7 @@ KATEGORI_POLA = {
     "c": r"\b(seremonial|pembukaan|penutupan|peresmian|upacara|umbul-umbul)\b",
     "d": r"\b(cetak|penggandaan|fotokopi|foto\s?copy|banner|spanduk|sertifikat|kartu|backdrop|penjilidan|undangan|modul|pencetakan)\b",
     "e": r"\b(souvenir|seminar\s?kit|cendera\s?mata|cendera|plakat)\b",
-    "f": r"\b(atk|alat tulis|kertas|tinta|hvs|pulpen|ballpoint|spidol|binder|clips|clip|klip|penjepit|staples|strapples|strappler|map|ordner)\b",
+    "f": r"\b(atk|alat tulis|kertas|tinta|hvs|pulpen|ballpoint|spidol|binder|clips|clip|klip|penjepit|staples|strapples|strappler|map|ordner|materai)\b",
 }
 
 def klasifikasi_pendukung(item):
