@@ -23,8 +23,12 @@ COPY Checklist-Rule-TOR-RAB/ Checklist-Rule-TOR-RAB/
 
 # Katalog SBM bawaan repo disalin ke volume saat start (lihat docker-entrypoint.sh) agar bisa dibangun ulang
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
-    && useradd -m -u 1000 appuser && mkdir -p /data && chown -R appuser /data
+# izin baca untuk semua user (container berjalan sebagai APP_UID, bukan root; repo di VPS bisa ber-izin rw-rw----);
+# sed membuang akhir baris Windows (CRLF) bila file pernah diedit di Windows
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod 755 /usr/local/bin/docker-entrypoint.sh \
+    && chmod -R a+rX /app \
+    && useradd -m -u 1000 appuser && mkdir -p /data && chmod 777 /data
 USER appuser
 
 EXPOSE 8000
