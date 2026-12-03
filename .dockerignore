@@ -10,7 +10,7 @@ workspace/
 **/input/
 **/output_json/
 **/samples/
-.venv/
+.venv*/
 venv/
 Pasangan-tor-rab/
 *.ipynb

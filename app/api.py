@@ -19,6 +19,7 @@ import logging
 import mimetypes
 import re
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -29,9 +30,31 @@ from . import config
 from . import pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-app = FastAPI(title="Checklist TOR & RAB", version="1.1")
-_pool = ThreadPoolExecutor(max_workers=max(1, config.PIPELINE_WORKERS))
 _RUN_ID_RE = re.compile(r"^[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$")
+
+
+def _close_orphan_runs() -> int:
+    """Run yang masih "menunggu"/"berjalan" saat server mulai = ditinggal server sebelumnya (dihentikan di tengah proses) → tandai gagal,
+    agar halaman uji tidak menunggu selamanya."""
+    n = 0
+    if config.RUNS_DIR.is_dir():
+        for d in config.RUNS_DIR.iterdir():
+            if d.is_dir() and _RUN_ID_RE.match(d.name) and pipeline.read_status(d).get("status") in ("menunggu", "berjalan"):
+                pipeline._write_status(d, status="gagal", error="server berhenti sebelum run selesai; unggah ulang dokumennya")
+                n += 1
+    return n
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    n = _close_orphan_runs()
+    if n:
+        logging.getLogger("api").warning("%d run tertinggal (server berhenti di tengah proses) ditandai gagal", n)
+    yield
+
+
+app = FastAPI(title="Checklist TOR & RAB", version="1.1", lifespan=_lifespan)
+_pool = ThreadPoolExecutor(max_workers=max(1, config.PIPELINE_WORKERS))
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _TEXT_TYPES = {".json": "application/json", ".md": "text/plain", ".jsonl": "text/plain", ".html": "text/html"}
 

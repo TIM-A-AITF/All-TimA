@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 r"""Ekstraktor TOR/KAK PDF → JSON detail + HTML + format LLM + checklist berbasis aturan (25 butir) + LLM2 + bahan SFT.
-Versi 2026-11-29.perbaikan-v23.8+label-risiko. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah:
+Versi 2026-12-03.perbaikan-v23.8+integrasi.2. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah:
   1. tambalan pengurai biaya ribuan-koma (bagian 19, `_COST_NUM`/`_cost_value`) — dari notebook tor_rab_checklist_integrated_v23_6_using_endpoint;
   2. bagian 23.3 `FigureVLMEndpoint` (VLM lewat endpoint) — dari notebook yang sama;
   3. label eksplisit Manajemen Risiko (bagian 19, `_CK_EXPLICIT_RE`/`_ck_explicit_rx`): judul tabel / "Label : nilai" harus menyebut Manajemen
      Risiko — kalimat "Risiko Layanan X antara lain:" di atas tabel tidak lagi dihitung label (I.R tidak lolos dan tidak dinilai model).
-Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang ketiga tambahan itu.
+  4. anotasi FreeText dengan matriks `cm` di appearance stream (bagian 5, `_ap_runs`): posisi teks kini ditransformasi CTM — sebelumnya
+     teks anotasi (mis. ": 1", judul "Dasar Hukum" yang diketik di atas PDF) terlempar ke luar halaman/kop dan menimpa paragraf lain;
+  5. outline (bagian 20, `build_outline`): judul yang hanya tahun ("2026", "TAHUN 2027" di sampul) bukan judul bagian — sebelumnya menjadi
+     level 1 sehingga sub-judul tanpa nomor ("Dasar Hukum", "REOR") naik ke level teratas dan memotong bagian induknya;
+  6. checklist identitas (bagian 19, `_ck_is_alias`): label baku "Rincian Output" didahulukan atas alias "Keluaran (Output)".
+Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang keenam tambahan itu.
 
 Pasang paket (sekali):
     pip install pdfplumber pypdfium2 pillow numpy opencv-python-headless pytesseract pandas tabulate lxml matplotlib requests
@@ -120,7 +125,7 @@ from PIL import Image
 from pdfminer.pdftypes import resolve1
 
 SCHEMA_VERSION = "1.1"
-EXTRACTOR_VERSION = "2026-11-29.perbaikan-v23.8+label-risiko"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
+EXTRACTOR_VERSION = "2026-12-03.perbaikan-v23.8+integrasi.2"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
 
 CFG = {
     "render_dpi": 200,               # render halaman untuk crop aset
@@ -556,7 +561,8 @@ _PUA_MAP = {0xF0B7: "•", 0xF0A7: "▪", 0xF0D8: "➢", 0xF0E0: "➔", 0xF0FC: 
 
 
 _AP_TOKEN_RE = re.compile(r"(?P<tm>(?:[-+\d.]+\s+){6}Tm)|(?P<td>(?:[-+\d.]+\s+){2}T[dD])|(?P<tl>[-+\d.]+\s+TL)|(?P<tf>/\S+\s+[-+\d.]+\s+Tf)|"
-                          r"(?P<tstar>T\*)|(?P<tj>\[(?:\\.|[^\]\\])*\]\s*TJ|\((?:\\.|[^)\\])*\)\s*(?:Tj|'))|(?P<bt>\bBT\b)")
+                          r"(?P<tstar>T\*)|(?P<tj>\[(?:\\.|[^\]\\])*\]\s*TJ|\((?:\\.|[^)\\])*\)\s*(?:Tj|'))|(?P<bt>\bBT\b)|"
+                          r"(?P<cm>(?:[-+\d.]+\s+){6}cm\b)|(?P<qpush>(?<![\w/])q(?![\w]))|(?P<qpop>(?<![\w/])Q(?![\w]))")   # integrasi: CTM (cm, q/Q)
 _AP_PART_RE = re.compile(r"\((?:\\.|[^)\\])*\)|<[0-9A-Fa-f\s]*>|[-+]?\d*\.?\d+")
 
 
@@ -568,10 +574,22 @@ def _ap_literal(s: str) -> Optional[str]:
 
 
 def _ap_runs(data: str) -> Optional[List[tuple]]:
-    """Run teks appearance stream anotasi → [(x, baseline_y, ukuran, teks)] dalam koordinat form; None bila ada string yang tak terbaca."""
+    """Run teks appearance stream anotasi → [(x, baseline_y, ukuran, teks)] dalam koordinat form; None bila ada string yang tak terbaca.
+    Integrasi: matriks transformasi `cm` (dengan tumpukan q/Q) ikut diterapkan — mis. appearance "1 0 0 -1 -198.58 264.77 cm" (sumbu y dibalik
+    dan digeser) yang sebelumnya membuat teks anotasi terlempar ke luar halaman."""
     runs: List[tuple] = []; lx = ly = 0.0; size = 10.0; scale = 1.0; tl = 0.0; cx = None
+    ctm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0); stack: List[tuple] = []
+    def _apply(x: float, y: float) -> Tuple[float, float]:
+        a, b, c, d, e, f = ctm
+        return a * x + c * y + e, b * x + d * y + f
     for m in _AP_TOKEN_RE.finditer(data):
         g, tok = m.lastgroup, m.group(0)
+        if g == "qpush": stack.append(ctm); continue
+        if g == "qpop": ctm = stack.pop() if stack else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0); continue
+        if g == "cm":
+            a2, b2, c2, d2, e2, f2 = (float(x) for x in tok.split()[:6]); a, b, c, d, e, f = ctm
+            ctm = (a2 * a + b2 * c, a2 * b + b2 * d, c2 * a + d2 * c, c2 * b + d2 * d, e2 * a + f2 * c + e, e2 * b + f2 * d + f)
+            continue
         if g == "bt": lx = ly = 0.0; scale = 1.0; cx = None
         elif g == "tm": v = [float(x) for x in tok.split()[:6]]; lx, ly, scale = v[4], v[5], (abs(v[3]) or 1.0); cx = lx
         elif g == "td":
@@ -591,7 +609,8 @@ def _ap_runs(data: str) -> Optional[List[tuple]]:
                     txt += t
                 elif -float(p) >= 250: txt += " "                       # geser besar di dalam TJ = spasi
             if cx is None: cx = lx
-            runs.append((cx, ly, size * scale, txt)); cx += 0.5 * size * scale * len(txt)
+            px, py = _apply(cx, ly); k = abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]) ** 0.5 or 1.0
+            runs.append((px, py, size * scale * k, txt)); cx += 0.5 * size * scale * len(txt)
     return runs
 
 
@@ -6230,6 +6249,15 @@ _CK_EXPLICIT_RE = {"manajemen_risiko": re.compile(r"^(?:(?:summary|ringkasan|ran
                                                   r"manajemen\s+risk|risk\s+management)\b", re.I)}
 
 
+_CK_ALIAS_RE = {"rincian_output": re.compile(r"^keluaran\b")}   # integrasi: "Keluaran (Output)" = alias Rincian Output (v23.4)
+
+
+def _ck_is_alias(e: dict) -> bool:
+    """Label alias (mis. "Keluaran (Output)" untuk Rincian Output): dipakai hanya bila label baku ("Rincian Output") tidak ada / kosong."""
+    rx = _CK_ALIAS_RE.get(e.get("key"))
+    return bool(rx and rx.match(_ck_norm_label(e.get("label") or "")))
+
+
 def _ck_explicit_rx(k: str):
     """Pola label untuk jalur judul tabel & "Label : nilai": pola eksplisit bila ada (Manajemen Risiko), selain itu pola bagian."""
     return _CK_EXPLICIT_RE.get(k, _CK_SEC_RE[k])
@@ -6516,7 +6544,7 @@ def checklist_review(doc: dict) -> dict:
     for e in entries:
         if e["nilai"] and e["metode"] != "judul_bagian": page_keys.setdefault(e["halaman"], set()).add(e["key"])
     id_page = max(page_keys, key=lambda p: (len(page_keys[p]), -p)) if page_keys else None
-    def _rank(e): return (_ck_is_code(e["nilai"]), e["halaman"] != id_page)
+    def _rank(e): return (_ck_is_code(e["nilai"]), e["halaman"] != id_page, _ck_is_alias(e))   # integrasi: label baku > alias
     for k, name, _p in _CK_LABEL:
         es = [e for e in entries if e["key"] == k]
         full = sorted([e for e in es if e["nilai"]], key=_rank)
@@ -7166,6 +7194,9 @@ def _without_toc(doc: dict) -> dict:
     return {**doc, "blocks": [b for b in doc["blocks"] if b["id"] not in ids]} if ids else doc
 
 
+_OL_YEAR_ONLY_RE = re.compile(r"(?:(?:t\.?\s?a\.?|tahun(?:\s+anggaran)?)\s*)?(?:19|20)\d{2}", re.I)
+
+
 def build_outline(doc: dict) -> dict:
     """Pohon judul dokumen. Return {nodes: [{block, title, number, style, level, parent, path, source, line_split}], block_node: {block_id: indeks
     node yang menaungi blok}, anomalies: [...], title_ids: [...]}. Lihat penjelasan di atas. Blok daftar isi diabaikan."""
@@ -7187,6 +7218,10 @@ def build_outline(doc: dict) -> dict:
         if b["id"] in title_ids: continue
         c = _ol_candidate(b)
         if c is None: continue
+        if c["number"] is None and (not re.search(r"[A-Za-z]{2}", c["title"]) or _OL_YEAR_ONLY_RE.fullmatch(c["title"].strip())):
+            continue          # integrasi: "2026" / "TA 2026" (sampul) bukan judul bagian — dulu menjadi level 1 sehingga sub-judul tanpa nomor
+                              # ("Dasar Hukum", "REOR") naik ke level teratas dan memotong bagiannya. Token samaran "[MASKED …]" TETAP judul:
+                              # di dokumen tersamar token itu sering menggantikan judul bagian asli dan menjadi batas bagian.
         if c["strength"] == "heading" and not seen_numbered and c["number"] is None and _OL_TITLE_RE.search(c["title"]) and c["title"].isupper():
             title_ids.add(b["id"]); continue                                  # judul dokumen yang tidak terpusat
         # gaya & nilai
