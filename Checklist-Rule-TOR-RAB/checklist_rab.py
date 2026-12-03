@@ -41,7 +41,7 @@ log = logging.getLogger("checklist_rab")
 # ---------------------------------------------------------------------------
 # 1. Konfigurasi
 # ---------------------------------------------------------------------------
-PIPELINE_VERSION = "rab-only-checklist-v3.2.0"
+PIPELINE_VERSION = "rab-only-checklist-v3.5.0"
 PROMPT_VERSION = "not_used_rab_deterministic"
 model_version = "not_used_rab_deterministic"
 RULES_VERSION = cc.RULES_VERSION
@@ -457,7 +457,7 @@ KATEGORI_POLA = {
     "c": r"\b(seremonial|pembukaan|penutupan|peresmian|upacara|umbul-umbul)\b",
     "d": r"\b(cetak|penggandaan|fotokopi|foto\s?copy|banner|spanduk|sertifikat|kartu|backdrop|penjilidan|undangan|modul|pencetakan)\b",
     "e": r"\b(souvenir|seminar\s?kit|cendera\s?mata|cendera|plakat)\b",
-    "f": r"\b(atk|alat tulis|kertas|tinta|hvs|pulpen|ballpoint|spidol|binder|clips|clip|klip|penjepit|staples|strapples|strappler|map|ordner|materai)\b",
+    "f": r"\b(atk|alat tulis|kertas|tinta|toner|catridge|hvs|pulpen|ballpoint|spidol|binder|clips|clip|klip|paperklip|penjepit|staples|strapples|strappler|map|ordner|materai|binder|tip-ex|odner|box\s?file|name\s?tag|label|amplop)\b",
 }
 
 POLA_KONSUMSI = r"konsumsi|makan|snack"
@@ -536,7 +536,8 @@ SBM_STOP = {"kudapan", "honor", "honorarium", "belanja", "biaya", "uang", "haria
             "satuan", "yang", "dengan", "atau", "pada", "dalam", "di", "lain", "lainnya",
             "disetarakan", "setara", "setingkat", "sejenis", "kgt"}
 
-GENERIK = {"jasa", "barang", "biaya", "sewa", "penyediaan", "pembelian", "pengadaan", "pejabat", "tenaga"}
+GENERIK = {"jasa", "barang", "biaya", "sewa", "penyediaan", "pembelian", "pengadaan", "pejabat", "tenaga",
+           "fullboard", "fullday", "halfday", "residence"}   # jenis paket = kolom tarif, bukan kata utama
 BULLET_RE = re.compile(r"^\s*(?:[-•*]+\s*|\d+[.)]?\s+|\(?[a-z][.)]\s+)", re.I)
 REG_KEY_RE = re.compile(r"^(provinsi|ibu kota provinsi|kabupaten/kota tujuan|kabupaten/kota|kabupaten|kota|negara|asal|tujuan)$", re.I)
 UR_REG_KEYS = {"ASAL", "TUJUAN", "KOTA", "PROVINSI", "IBU KOTA PROVINSI", "KABUPATEN/KOTA TUJUAN", "KABUPATEN/KOTA", "NEGARA"}
@@ -575,6 +576,9 @@ _TEMPLATE = {
     "HARGA_SESUAI": "Harga Rp{hs} tidak melebihi batas Rp{ref} ({lampiran}) untuk {padanan}.",
     "DAPAT_DILAMPAUI": "Tarif {padanan} berada di lampiran II (dapat dilampaui). Harga boleh melebihi tarif SBM jika harga pasar naik atau ada kondisi khusus; perlu verifikasi manual.",
     "HARGA_MELEBIHI_BATAS": "Harga Rp{hs} melebihi batas tertinggi Rp{ref} untuk {padanan}{wilayah}.",
+    "HARGA_SESUAI_RENTANG": "Harga Rp{hs} tidak melebihi tarif terendah Rp{ref_min} dari semua tarif yang mungkin berlaku ({padanan}){wilayah}, sehingga tidak melebihi batas tertinggi apa pun tingkat/jenisnya.",
+    "NARASUMBER_DISETARAKAN": "Narasumber pada uraian bukan pejabat (tidak menyebut eselon/jabatan), sehingga besaran honornya mengikuti penyetaraan yang ditetapkan KPA. Harga Rp{hs} berada dalam rentang tarif {padanan} (Rp{ref}); harga ini sesuai bila narasumber disetarakan paling rendah dengan '{tingkat}' (Rp{besaran_tingkat}). Lampirkan dasar penyetaraannya; bila disetarakan dengan tingkat terendah, batasnya Rp{ref_min}.",
+    "HARGA_BUKAN_SATUAN": "Harga Rp{hs} sekitar {rasio} kali batas tertinggi Rp{ref} untuk {padanan}{wilayah}. Selisih sebesar ini biasanya berarti harga satuan berisi nilai total (mis. setahun atau seluruh volume) atau padanannya keliru; periksa volume dan satuan item.",
     "WILAYAH_TIDAK_TERDETEKSI": "Tarif {padanan} bergantung wilayah, tetapi uraian tidak menyebut wilayah.",
     "WILAYAH_AMBIGU": "Nama wilayah di uraian cocok lebih dari satu entri SBM tanpa pembeda kab/kota.",
     "WILAYAH_BANYAK": "Uraian menyebut lebih dari satu wilayah, sehingga tarif {padanan} tidak dapat ditentukan.",
@@ -589,10 +593,10 @@ _TEMPLATE = {
     "HARGA_KOSONG": "Harga satuan tidak tersedia.",
     "KONTEKS_BANYAK": "Kata utama uraian cocok dengan lebih dari satu kelompok tarif SBM ({padanan}); uraian tidak menyebut kelompok yang dimaksud.",
     "PROVINSI_TIDAK_DISEBUT": "Tarif {padanan} dihitung per provinsi, tetapi uraian{wilayah} tidak menyebut nama provinsi. Tulis nama provinsi (kota atau kabupaten saja tidak cukup).",
-    "PROVINSI_AMBIGU": "Status wilayah ambigu / lebih dari satu opsi provinsi: {wilayah}.",
+    "PROVINSI_AMBIGU": "Tarif padanan dihitung per provinsi, tetapi uraian/konteks menyebut lebih dari satu provinsi ({wilayah}). Tulis satu provinsi tempat kegiatan/tujuan.",
     "JENIS_UANG_HARIAN_TIDAK_JELAS": "Uraian uang harian belum bisa dibedakan: tidak ada wilayah (perjalanan dinas dalam negeri) dan tidak ada kata paket rapat (fullboard/fullday/halfday/residence). Tulis wilayah atau jenis paket kegiatannya.",
     "JENIS_UANG_HARIAN_KONFLIK": "Uraian uang harian memuat wilayah, tetapi akun RAB adalah paket meeting luar kota (524119). Wilayah menandakan perjalanan dinas dan akun menandakan paket, sehingga perlu diperiksa manual.",
-    "AKUN_TIDAK_SESUAI": "Tarif SBM dengan judul yang cocok ({padanan}) tidak termasuk rincian akun {akun} menurut KEP-331 ({rincian_akun}).",
+    "AKUN_TIDAK_SESUAI": "Uraian cocok dengan tarif SBM {padanan}, tetapi jenis belanja ini tidak termasuk rincian akun {akun} menurut KEP-331 ({rincian_akun}).{saran}{banding}",
     "MATA_UANG_ASING": "Uraian memuat perjalanan dinas luar negeri. SBM memakai USD sedangkan RAB memakai rupiah, sehingga perlu konversi kurs secara manual.",
     "RUTE_TIDAK_COCOK": "Rute perjalanan ({rute}) tidak sesuai dengan tarif {padanan}.",
     "WILAYAH_TIPE_BEDA": "Nama wilayah ({wilayah}) ada pada tarif {padanan}, tetapi jenis wilayahnya (provinsi/kota/kabupaten) berbeda.",
@@ -611,18 +615,25 @@ def _alasan(kode, **kw):
 
 # Sinonim: semua bentuk di kiri dipetakan ke bentuk baku di kanan sebelum dibandingkan (RAB dan SBM)
 SINONIM = {
-    "narsumber": "narasumber", "nara sumber": "narasumber",
+    "penanggungjawab": "penanggung jawab", "narsumber": "narasumber", "nara sumber": "narasumber", "narsum": "narasumber",
+    "room only": "penginapan", "akomodasi": "penginapan",
+    "kpa": "kuasa pengguna anggaran", "ppk": "pejabat pembuat komitmen",
+    "penguji tagihan dan penandatangan surat perintah membayar": "ppspm", "penguji tagihan": "ppspm", "penguji dan penandatangan spm": "ppspm", "penguji dan penandantangan spm": "ppspm",
+    "penandatangan spm": "ppspm", "penanda tangan spm": "ppspm",
+    "ppabp": "petugas pengelola administrasi belanja pegawai",
+    "office boy": "pramubakti", "cleaning service": "petugas kebersihan",
     "meeting": "rapat", "pertemuan": "rapat",
     "transportasi": "transport",
     "honorarium": "honor", "gaji": "honor",
     "hotel": "penginapan",
     "pelatihan": "diklat",
     "snack": "kudapan",
-    "makan": "nasi box",
+    "nasi box": "makan", "nasi kotak": "makan", "coffee break": "kudapan", "rehat kopi": "kudapan",
+    "roda empat": "roda 4", "roda dua": "roda 2", "roda enam": "roda 6", "mobil": "kendaraan",
     "fulboard": "fullboard", "full board": "fullboard",
-    "fulday": "fullday",
+    "fulday": "fullday", "full day": "fullday", "half day": "halfday",
     "uang saku harian": "uang harian", "uang saku": "uang harian",
-    "biaya representasi": "uang representasi",
+    "biaya representasi": "uang representasi", "mobil":"roda 4",
     "i": "1", "ii": "2", "iii": "3", "iv": "4"
 }
 _SINONIM_RE = re.compile(r"\b(" + "|".join(sorted(map(re.escape, SINONIM), key=len, reverse=True)) + r")\b")
@@ -631,7 +642,8 @@ def norm_text(s):
     s = BULLET_RE.sub("", str(s or ""), count=1)
     s = re.sub(r"[^a-z0-9]+", " ", s.casefold()).strip()
     s = re.sub(r"(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])", " ", s)   # 8jam -> 8 jam
-    return _SINONIM_RE.sub(lambda m: SINONIM[m.group(1)], s)
+    s = _SINONIM_RE.sub(lambda m: SINONIM[m.group(1)], s)
+    return re.sub(r"\broda (\d+)\b", r"roda\1", s)     # 'roda 4' -> 'roda4': jumlah roda membedakan tarif (roda 4 vs roda 6)
 
 def stem(t):
     """Pencocokan bentuk kata sederhana: 6 huruf pertama untuk kata >= 7 huruf (transport/transportasi)."""
@@ -816,8 +828,13 @@ def _build_records(lamp, vocab):
         if not judul_txt and isinstance(node.get("uraian"), str) and "besaran" not in node:
             judul_txt = str(node["uraian"]).strip()          # judul kelompok yang ditulis di 'uraian', mis. 'Pejabat Eselon I dan II'
         new_anc, new_top = anc, top
+        if node is lamp:
+            judul_txt = ""      # judul lampiran ('Standar Biaya Masukan ... Batas Tertinggi') bukan judul tabel
         if judul_txt:
-            new_anc = anc + ((no or judul_txt, tokens_sbm(judul_txt), judul_txt),)
+            # kategori teratas SBM 2027 (A Honorarium, B Fasilitas, C Perjalanan Dinas, ...) hanya pengelompokan:
+            # katanya tidak dipakai untuk mencocokkan (mis. 'Fasilitasi' tidak boleh cocok ke 'SATUAN BIAYA FASILITAS')
+            _tok = set() if (not anc and re.fullmatch(r"[A-Z]", no or "")) else tokens_sbm(judul_txt)
+            new_anc = anc + ((no or judul_txt, _tok, judul_txt),)
         if re.fullmatch(r"\d+", no) and judul_txt:
             new_top = no
         for v in node.values():
@@ -828,7 +845,7 @@ def _build_records(lamp, vocab):
     return recs
 
 _SBM_CACHE = {}
-KATALOG_VERSI = 6   # naikkan bila struktur katalog berubah (v5: mata uang diwarisi dari tabel induk; v6: alias inti wilayah)
+KATALOG_VERSI = 12   # v11: sinonim ppspm/penguji tagihan; v10: judul lampiran/kategori A-E tidak dipakai mencocokkan; v9: sinonim akomodasi/room only/singkatan jabatan; v8: sinonim makan/kudapan; naikkan bila struktur katalog berubah (v5: mata uang diwarisi dari tabel induk; v6: alias inti wilayah; v7: token roda4/roda6)
 KATALOG_DIR = cc.KATALOG_DIR   # hasil build katalog; dibuat ulang otomatis jika SBM berubah (env CHECKLIST_KATALOG_DIR)
 
 def _sha(path):
@@ -916,14 +933,18 @@ def _pilih_jenis(cand):
 # Kunci = kode akun; nilai = pola judul SBM (huruf besar) yang diizinkan. Akun tanpa pola: tidak disaring.
 AKUN_RINCIAN_SBM = {   # kode akun: (judul SBM yang boleh, judul SBM yang ditolak, keterangan) - sumber: cab09df3 daftar_padanan_sbm_kep331.txt
     "521115": (r"HONORARIUM.*(PENGELOLA KEUANGAN|PENGADAAN|PEJABAT PENGADAAN|POKJA|PPHP|KPA|PPK|BENDAHARA)", None, "honor operasional satker rutin (PJ pengelola keuangan, pengadaan barang/jasa)"),
-    "521213": (r"HONORARIUM.*(TIM PELAKSANA|SEKRETARIAT|PENGARAH|PANITIA|PENANGGUNG JAWAB|KETUA|SEKRETARIS|ANGGOTA|STAF|PEMBUAT ARTIKEL|PENGADAAN)", None, "honor output kegiatan (tim, panitia, pembuat artikel)"),
+    # KEP-331: honor output kegiatan "seperti ..." (contoh, bukan daftar tertutup) -> semua honorarium SBM,
+    # kecuali ranah 522151 (narasumber/jasa profesi) dan 521115 (honor operasional satker). PENGADAAN tetap diizinkan.
+    "521213": (r"HONORARIUM", r"NARASUMBER|PEMBAHAS|MODERATOR|PEMBAWA ACARA|ROHANIWAN|PENCERAMAH|PEMBICARA|PENGELOLA KEUANGAN|PENGELOLA PNBP|BENDAHARA|PEMBUAT KOMITMEN|KUASA PENGGUNA ANGGARAN|PENGUJI SPP|PENANDA ?TANGAN SPM|SIMAK|\bSAI\b", "honor output kegiatan (tim pelaksana, panitia, jurnal, penelitian, pendidikan, dll.)"),
     "522151": (r"HONORARIUM.*(NARASUMBER|MODERATOR|PEMBAWA ACARA|ROHANIWAN|PENGAJAR|INSTRUKTUR|PENCERAMAH)", None, "jasa profesi: narasumber/moderator/pembawa acara/rohaniwan, pengajar eksternal"),
     "521111": (r"KONSUMSI|SATPAM|PENGEMUDI|KEBERSIHAN|PRAMUBAKTI|ALIH DAYA", None, "konsumsi rapat rutin internal; tenaga alih daya rutin"),
     "521211": (r"KONSUMSI|BAHAN MAKANAN|PENGGANDAAN", None, "bahan: konsumsi kegiatan spesifik, bahan makanan, penggandaan"),
     "521119": (r"PAKAIAN DINAS", None, "pakaian dinas rutin pegawai"),
-    "521219": (r"PAKAIAN DINAS|SERAGAM", None, "seragam petugas kegiatan khusus"),
+    "521219": (r"PAKAIAN DINAS|SERAGAM", None, "belanja barang non operasional lainnya, hanya untuk pengeluaran yang tidak tertampung di akun belanja barang lain; dari SBM yang relevan hanya seragam petugas kegiatan khusus"),
     "512211": (r"LEMBUR", None, "uang lembur ASN"),
-    "511129": (r"MAKAN", None, "uang makan pegawai ASN"),
+    "512212": (r"LEMBUR", None, "uang lembur PPPK (PPPK termasuk ASN)"),
+    "511129": (r"SATUAN BIAYA UANG MAKAN", r"LEMBUR", "uang makan pegawai ASN (uang makan lembur = 512211)"),
+    "511628": (r"SATUAN BIAYA UANG MAKAN", r"LEMBUR", "uang makan pegawai PPPK"),
     "522141": (r"SEWA", None, "sewa kendaraan, gedung, peralatan pendukung kegiatan"),
     "523111": (r"PEMELIHARAAN GEDUNG|KEBERSIHAN GEDUNG|PERAWATAN GEDUNG", None, "pemeliharaan gedung"),
     "523121": (r"PEMELIHARAAN KENDARAAN|SERVIS|BAHAN BAKAR", None, "pemeliharaan kendaraan dinas"),
@@ -933,6 +954,60 @@ AKUN_RINCIAN_SBM = {   # kode akun: (judul SBM yang boleh, judul SBM yang ditola
     "524114": (r"RAPAT/PERTEMUAN|UANG HARIAN|PENGINAPAN", r"LUAR NEGERI", "paket meeting (halfday, fullday, fullboard, residence); dalam/luar kota mengikuti SBM"),
     "524119": (r"RAPAT/PERTEMUAN|UANG HARIAN|PENGINAPAN", r"LUAR NEGERI", "paket meeting luar kota (halfday, fullday, fullboard, residence)"),
 }
+# Akun yang memang membayar honorarium. Pada akun lain (jasa konsultan, jasa lainnya, bahan, modal, ...) tabel
+# HONORARIUM SBM hanya dipakai bila uraian jelas menyebut honor/narasumber/pengajar; kalau tidak, 'Pengolahan data',
+# 'Laporan Akhir', 'Tenaga Ahli', 'Jasa EO' dll. tertangkap sebagai honor (Pengolah Data, Reviewer Laporan Akhir, Saksi Ahli).
+RASIO_BUKAN_SATUAN = 10   # harga >= 10x batas: dicek manual, bukan langsung TIDAK
+AKUN_HONOR = {"521213", "521115", "522151", "521111"}
+HONOR_KATA_RE = re.compile(r"\b(honor\w*|narasumber|moderator|pembawa acara|pengajar|instruktur|penceramah|rohaniwan|pembicara|pembahas|reviewer|reviu|penilai|penelaah)\b")
+MODAL_SBM_RE = re.compile(r"PENGADAAN KENDARAAN")   # belanja modal (53xxxx): hanya pengadaan kendaraan dinas yang ada di SBM
+
+def _rec_jalur(r):
+    jr = r.get("_jr")
+    if jr is None:
+        jr = " > ".join([t for _, _, t in r["anc"] if t] + [r.get("kunci", "")]).upper()
+        r["_jr"] = jr
+    return jr
+
+AKADEMIK_RE = re.compile(r"\b(skripsi|tesis|disertasi|mahasiswa|dosen|kuliah|perkuliahan|sks|prodi|program studi|perguruan tinggi"
+                         r"|universitas|kampus|fkik|wisuda|munakasah|akademik|sarjana|pascasarjana|diploma|s1|s2|s3"
+                         r"|tugas akhir|kkn|praktikum|ptn|snbt|ujian masuk|guru besar|profesor|senat)\b")
+PT_SBM_RE = re.compile(r"PENDIDIKAN TINGGI|PERGURUAN TINGGI|FKIK|DOSEN|MAHASISWA")
+
+def _alts_lengkap(r):
+    """Alternatif token leaf + judul tabel terdekat bila judul itu sendiri nama jabatan/rincian (>= 2 kata bermakna),
+    mis. 1.5 'Staf Pengelola Keuangan/.../Petugas Pengelola Administrasi Belanja Pegawai' yang leaf-nya hanya
+    'Nilai pagu dana ...'. Tanpa ini 'PPABP' jatuh ke 'Anggota/Petugas' (SAI) karena hanya cocok satu kata."""
+    al = r.get("_alts2")
+    if al is None:
+        al = list(r["alts"]) + [a for a in _leaf_alts(r.get("grp_judul", "")) if len(a) >= 2]
+        r["_alts2"] = al
+    return al
+
+def _saring_akun_umum(recs, uraian, akun):
+    """Penyaring kasar menurut jenis akun dan kata uraian (berlaku juga saat padanan dicari ulang tanpa akun)."""
+    a = str(akun or "")
+    un = norm_text(uraian)
+    if not re.search(r"\b(pakaian|seragam)\b", un):
+        recs = [r for r in recs if "PAKAIAN DINAS" not in _rec_jalur(r)]   # 'pramubakti', 'satpam' juga ada di tabel pakaian dinas
+    if re.search(r"\bsewa\b|\brental\b", un):
+        recs = [r for r in recs if "PENGADAAN KENDARAAN" not in _rec_jalur(r)]
+    elif re.search(r"\b(pengadaan|pembelian|beli)\b", un):
+        recs = [r for r in recs if "SEWA KENDARAAN" not in _rec_jalur(r)]
+    if not AKADEMIK_RE.search(un):
+        # tarif lingkup pendidikan tinggi (penguji skripsi/FKIK, dosen tamu, fasilitator praktikum, ...) hanya
+        # untuk uraian yang memang konteks perguruan tinggi; 'Penguji' UKW tidak boleh jatuh ke penguji FKIK
+        recs = [r for r in recs if not PT_SBM_RE.search(_rec_jalur(r))]
+    if not a:
+        return recs
+    if a.startswith("51") and a not in AKUN_RINCIAN_SBM:
+        return []          # gaji/tunjangan pegawai: tidak diatur SBM (kecuali uang makan/lembur yang ada di AKUN_RINCIAN_SBM)
+    if a.startswith("53"):
+        return [r for r in recs if MODAL_SBM_RE.search(_rec_jalur(r))]
+    if a not in AKUN_HONOR and not HONOR_KATA_RE.search(un):
+        return [r for r in recs if "HONORARIUM" not in _rec_jalur(r)]
+    return recs
+
 ROLE_RE = re.compile(r"\b(penanggung jawab|ketua|wakil ketua|sekretaris|anggota|pengarah|koordinator)\b")
 FRASA_UTAMA = ("uang harian", "uang representasi")
 PANITIA_RE = re.compile(r"narasumber|moderator|panitia|pembawa acara|peserta|pembicara|penyuluh|ujian|diklat|jurnal|penelitian|komite|pengadaan|seleksi|butir soal|penulis")
@@ -1206,6 +1281,20 @@ for _t, _c in SBM_CONFIG.items():
         NEGARA_USD_BY_TAHUN[_t] = {}
 
 
+# Saran akun (KEP-331) menurut jenis tarif SBM yang cocok; dipakai pada pesan AKUN_TIDAK_SESUAI
+AKUN_SARAN = [
+    (r"KONSUMSI", "521211 (Belanja Bahan) untuk kegiatan, atau 521111 untuk rapat rutin perkantoran"),
+    (r"NARASUMBER|MODERATOR|PEMBAWA ACARA|ROHANIWAN|PENCERAMAH", "522151 (Belanja Jasa Profesi)"),
+    (r"PENGELOLA KEUANGAN|PENGADAAN BARANG|UKPBJ|PENGELOLA PNBP|BARANG MILIK NEGARA|SISTEM AKUNTANSI", "521115 (Belanja Honor Operasional Satuan Kerja)"),
+    (r"HONORARIUM", "521213 (Belanja Honor Output Kegiatan)"),
+    (r"UANG MAKAN", "511129 (uang makan PNS)"),
+    (r"LEMBUR", "512211 (uang lembur)"),
+    (r"RAPAT/PERTEMUAN DI LUAR KANTOR", "524114 (paket meeting dalam kota) atau 524119 (paket meeting luar kota)"),
+    (r"UANG HARIAN|PENGINAPAN|REPRESENTASI", "524111 (perjalanan dinas biasa), 524113 (dalam kota), atau 524119 (paket meeting luar kota)"),
+    (r"SEWA", "522141 (Belanja Sewa)"),
+    (r"PAKAIAN DINAS", "521119 (pakaian dinas) atau 521219 (seragam kegiatan khusus)"),
+]
+
 def nilai_item(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_override=None, tahun=2027,
                konteks="", wilayah_item=None, uraian_kat=None):
     if str(akun).startswith("5242") or re.search(r"\bluar negeri\b", norm_text(uraian)):
@@ -1213,8 +1302,25 @@ def nilai_item(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_override
                                  konteks=konteks, wilayah_item=wilayah_item)
     if str(akun) in AKUN_RUTE:
         rute = AKUN_RUTE[str(akun)]
-    return _nilai_item_core(uraian, hs, recs, vocab, induk=induk, rute=rute, akun=akun,
-                            wil_override=wil_override, uraian_kat=uraian_kat)
+    r = _nilai_item_core(uraian, hs, recs, vocab, induk=induk, rute=rute, akun=akun,
+                         wil_override=wil_override, uraian_kat=uraian_kat)
+    if r.get("kode") == "PADANAN_TIDAK_ADA" and str(akun) in AKUN_RINCIAN_SBM:
+        # padanan ada di SBM tetapi di luar rincian akun ini (mis. honorarium narasumber pada 521213): sebutkan akunnya
+        r2 = _nilai_item_core(uraian, hs, recs, vocab, induk=induk, rute=rute, akun="",
+                              wil_override=wil_override, uraian_kat=uraian_kat, akun_asli=akun)
+        if r2.get("padanan", "-") != "-" and r2.get("kode") != "PADANAN_TIDAK_ADA":
+            jr2 = " ".join(k.get("jalur", "") for k in r2.get("kandidat", [])).upper() + " " + r2["padanan"].upper()
+            saran = next((f" Jenis belanja ini lazim dibebankan pada akun {s_}." for pola, s_ in AKUN_SARAN if re.search(pola, jr2)), "")
+            banding = ""
+            if r2.get("besaran_sbm", "-") != "-":
+                banding = (f" Sebagai informasi, terhadap tarif tersebut ({r2['besaran_sbm']}) harga "
+                           + ("tidak melebihi batas." if r2.get("status") == "LOLOS" else
+                              "melebihi batas." if r2.get("status") == "TIDAK" else "belum dapat dipastikan."))
+            r.update(kode="AKUN_TIDAK_SESUAI", padanan=r2["padanan"], no_sbm=r2["no_sbm"], kandidat=r2.get("kandidat", []),
+                     besaran_sbm=r2.get("besaran_sbm", "-"),
+                     alasan=_alasan("AKUN_TIDAK_SESUAI", padanan=r2["padanan"][-160:], akun=str(akun),
+                                    rincian_akun=AKUN_RINCIAN_SBM[str(akun)][2], saran=saran, banding=banding))
+    return r
 
 def route_kota(kel):
     """Dari judul kelompok 'ASAL - TUJUAN, PROVINSI' (mis. 'JAKARTA - KOTA TANGERANG, BANTEN'):
@@ -1231,7 +1337,7 @@ def route_kota(kel):
 TAG_GROUPS = {   # multi-label tagging: kelompok -> {tag: pola pada teks ter-normalisasi}
     "KONSUMSI": {"halfday": r"\bhalf ?day\b", "fullday": r"\bfull ?day\b", "fullboard": r"\bfull ?board\b", "residence": r"\bresidence\b"},
     "MAKAN": {"makan": r"\bmakan\b|\blunch\b|\bdinner\b", "kudapan": r"\bkudapan\b|\bsnack\b"},
-    "MODA": {"roda4": r"\broda (?:4|empat)\b", "roda2": r"\broda (?:2|dua)\b", "pjr": r"\bpjr\b", "minibus": r"\bminibus\b",
+    "MODA": {"roda4": r"\broda ?(?:4|empat)\b", "roda2": r"\broda ?(?:2|dua)\b", "roda6": r"\broda ?(?:6|enam)\b", "pjr": r"\bpjr\b", "minibus": r"\bminibus\b",
              "bus": r"\bbus\b", "pickup": r"\bpick up\b", "sedan": r"\bsedan\b", "gardan": r"\bdouble gardan\b"},
 }
 
@@ -1255,7 +1361,7 @@ _STOP_PEMBEDA = {"dan", "atau", "untuk", "yang", "dengan", "dari", "pada", "dala
 def _fitur_kandidat(r):
     f = {("judul", norm_text(t)) for _, _, t in r["anc"] if t}
     if r.get("kunci"):
-        f.add(("kunci", norm_text(r["kunci"])))
+        f.add(("kunci", str(r["kunci"]).strip()))          # nama kolom asli SBM untuk ditampilkan
     if r.get("tier"):
         f.add(("tier", "/".join(sorted(r["tier"]))))
     f.update(("wilayah", c) for c, _ in r["regions"])
@@ -1282,7 +1388,7 @@ def _pembeda_kandidat(pilih, uraian, wil, canon):
             belum.append((jenis, nilai))
     return belum
 
-LABEL_PEMBEDA = {"judul": "ketentuan SBM", "kunci": "kunci tarif",
+LABEL_PEMBEDA = {"judul": "ketentuan SBM", "kunci": "jenis tarif",
                  "tier": "tingkat peserta/penetap", "wilayah": "wilayah"}
 
 def _kurang_rentang(pilih, uraian, wil, canon):
@@ -1290,8 +1396,11 @@ def _kurang_rentang(pilih, uraian, wil, canon):
     if not belum:
         return ("Kandidat tarif berbeda pada ketentuan yang tidak tampak dari uraian, "
                 "sehingga satu tarif tidak dapat dipilih.")
-    potongan = [f"{LABEL_PEMBEDA.get(j, j)} '{n[:80]}'" for j, n in belum[:4]]
-    return ("Pembeda yang belum disebut uraian: " + "; ".join(potongan) +
+    per_jenis = {}
+    for j, n in belum:
+        per_jenis.setdefault(j, []).append(n[:80])
+    potongan = [f"{LABEL_PEMBEDA.get(j, j)} ({' / '.join(ns[:4])})" for j, ns in per_jenis.items()]
+    return ("Pembeda yang belum disebut uraian: " + "; ".join(potongan[:4]) +
             ". Tanpa pembeda tersebut satu tarif tidak dapat dipilih.")
 
 
@@ -1340,22 +1449,30 @@ def _kategori_uang(uraian, akun, vocab, wil, recs):
     return tipe, kat, pool
 
 
+JENIS_KONSUMSI_LABEL = {"BIASA": "rapat biasa", "KOORDINASI": "rapat koordinasi tingkat menteri/eselon I",
+                        "DIKLAT": "kegiatan diklat"}
+
+
 def _filter_jenis_konsumsi(cands, recs, uraian_norm, akun=""):
     """Konsumsi rapat dibedakan per jenis (SBM 38.1 koordinasi tingkat menteri/eselon I, 38.2 rapat biasa, diklat).
-    Kandidat diambil dari seluruh SBM konsumsi (sesuai akun RAB), bukan hanya dari kandidat awal."""
-    if not re.search(r"konsumsi|snack|makan|kudapan", uraian_norm):
-        return cands
+    Kandidat diambil dari seluruh SBM konsumsi (sesuai akun RAB), bukan hanya dari kandidat awal.
+    -> (kandidat, info) dengan info = {"jenis", "disebut"} bila kandidat konsumsi dipakai, selain itu None."""
+    if (not re.search(r"konsumsi|snack|makan|kudapan", uraian_norm) or re.search(r"\buang makan\b", uraian_norm)
+            or re.search(r"\bpaket\b.*\b(fullday|halfday|fullboard|rapat)\b", uraian_norm)):
+        # 'paket fullday plus makan malam' = paket kegiatan rapat, bukan konsumsi rapat
+        return cands, None                       # 'uang makan' = tunjangan pegawai (511129/512211), bukan konsumsi kegiatan
     allow_a = AKUN_RINCIAN_SBM.get(str(akun), (None, None, ""))[0]
     pool = [r for r in recs if "SATUAN BIAYA KONSUMSI" in (r.get("judul") or "").upper()
             and (not allow_a or re.search(allow_a, " > ".join(t for _, _, t in r["anc"] if t).upper()) or re.search(allow_a, (r.get("judul") or "").upper()))]
     if not pool:
-        return cands
+        return cands, None
+    disebut = True
     if re.search(r"diklat|pelatihan|pendidikan", uraian_norm):
         need = "DIKLAT"
-    elif re.search(r"koordinasi|menteri|eselon i\b|setingkat", uraian_norm):
+    elif re.search(r"koordinasi|menteri|eselon (?:i|1)\b|setingkat", uraian_norm):
         need = "KOORDINASI"
     else:
-        need = "BIASA"
+        need, disebut = "BIASA", False
     def tag(r):
         j = (r.get("judul") or "").upper()
         if "DIKLAT" in j:
@@ -1365,11 +1482,22 @@ def _filter_jenis_konsumsi(cands, recs, uraian_norm, akun=""):
         return "BIASA"
     kept = [r for r in pool if tag(r) == need]
     kept_bt = [r for r in kept if r["jenis"] == "batas_tertinggi"]   # Lampiran I diutamakan bila ada
-    return kept_bt or kept or cands
+    if not (kept_bt or kept):
+        return cands, None
+    return kept_bt or kept, {"jenis": need, "disebut": disebut}
 
 
-def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_override=None, uraian_kat=None):
+def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_override=None, uraian_kat=None,
+                     akun_asli=None):
     """Satu item RAB -> dict alasan lengkap. Tidak ada item yang dilewati."""
+    recs = _saring_akun_umum(recs, uraian_kat or uraian, akun if akun_asli is None else akun_asli)
+    _un0 = norm_text(uraian_kat or uraian)
+    if re.search(r"\bpaket\b", _un0) and not re.search(r"\buang\b", _un0):
+        # 'paket meeting fullboard' = paket kegiatan rapat, bukan uang harian (uang saku) rapat fullboard
+        recs = [r for r in recs if "UANG HARIAN" not in (r.get("judul") or "").upper()]
+        if re.search(r"\b(fullday|halfday|fullboard)\b", _un0):
+            # 'paket konsumsi fullday + makan malam' tetap paket kegiatan rapat, bukan konsumsi rapat
+            recs = [r for r in recs if "SATUAN BIAYA KONSUMSI" not in (r.get("judul") or "").upper()]
     REGION_TOK = {stem(w) for c in vocab for w in c.split()}
     ut = tokens_sbm(uraian) | tokens_sbm(rute)   # rute (luar/dalam kota) dari judul kelompok ikut dibaca
     wil = parse_wilayah(uraian, vocab)
@@ -1419,6 +1547,11 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
         if ROLE_RE.search(_un) and not PANITIA_RE.search(_un) and "TIM PELAKSANA" not in jr:
             return True
         return bool(re.search(r"narasumber|moderator|pembawa acara|rohaniwan|pengajar|instruktur|penceramah", _un))
+    _ROLE_TOK = tokens_sbm("penanggung jawab ketua wakil sekretaris anggota pengarah koordinator")
+
+    def _judul_disebut(r):
+        """Uraian menyebut kata khas kelompok SBM ini selain nama peran (mis. 'jurnal', 'senat', 'workshop')."""
+        return bool(r["anc"]) and bool((ut - _ROLE_TOK) & set().union(*[t for _, t, _ in r["anc"]]))
     cara, cands, matched = "", [], set()
     ctx_banyak, ctx_titles = False, []
     # frasa utama yang kata-katanya ada di SBM_STOP (mis. 'uang harian'): dipakai sebagai kata utama
@@ -1436,10 +1569,10 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     for r in ([] if paksa else recs):
         if not _akun_ok(r):
             continue
-        if str(akun) == "521213" and _tolak_521213(uraian, r.get("_jr", "")):
+        if str(akun) == "521213" and _tolak_521213(uraian, r.get("_jr", "")) and not _judul_disebut(r):
             continue
         # alternatif yang hanya berisi kata generik (mis. 'jasa') atau nama wilayah tidak boleh berdiri sendiri sebagai padanan
-        okalt = [a for a in r["alts"] if a and a <= ut and not a <= GENERIK and not a <= REGION_TOK]
+        okalt = [a for a in _alts_lengkap(r) if a and a <= ut and not a <= GENERIK and not a <= REGION_TOK]
         best = max((len(a) for a in okalt), default=0)
         if best:
             scored.append((best, r))
@@ -1447,10 +1580,20 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     if scored:
         top = max(s for s, _ in scored)
         cands = [r for s, r in scored if s == top]
+        if len(cands) > 1:
+            # peran umum (ketua/sekretaris/penanggung jawab/...) ada di banyak kelompok honor: pilih kelompok yang judulnya
+            # paling banyak memuat kata uraian (mis. 'jurnal', 'senat fakultas', 'workshop internasional')
+            def _irisan_judul(r):
+                return len(ut & set().union(*[t for _, t, _ in r["anc"]])) if r["anc"] else 0
+            _maks = max(_irisan_judul(r) for r in cands)
+            if _maks > 0:
+                cands = [r for r in cands if _irisan_judul(r) == _maks]
         cara = "kategori"
-        matched = max((a for a in cands[0]["alts"] if a and a <= ut and not a <= GENERIK and not a <= REGION_TOK), key=len)
+        matched = max((a for a in _alts_lengkap(cands[0]) if a and a <= ut and not a <= GENERIK and not a <= REGION_TOK), key=len)
         # kata utama uraian harus ikut cocok; jika tidak, kecocokan kategori dianggap tidak kuat
-        kat_ok = (not head) or head in matched
+        # kata utama boleh ada di judul kelompok (mis. 'tim' pada 'Tim Penyusunan Jurnal') bila kandidat tinggal SATU nomor tarif
+        kat_ok = (not head) or head in matched or (len({r["no"] for r in cands}) == 1
+                                                   and any(head in t for _, t, _ in cands[0]["anc"]))
         if not kat_ok:
             cands, cara, matched = [], "", set()
     if not cands and not paksa and head:
@@ -1492,7 +1635,14 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
             cara = "konteks"
             matched = {head}
             if len(picked) > 1:
-                ctx_banyak = True
+                # mis. 'sewa kendaraan roda 4': hanya kelompok Insidentil yang punya kolom RODA 4
+                by_kunci = [p for p in picked if any(r["kunci_tok"] & ut for r, _ in p[1])]
+                if len(by_kunci) == 1:
+                    picked = by_kunci
+                    cands = [r for _, v in picked for r, _ in v]
+                    ctx_titles = sorted({" > ".join(t for _, _, t in v[0][0]["anc"][mind:]) for _, v in picked})
+                else:
+                    ctx_banyak = True
     if not cands and not paksa:
         lead = next((t for t in norm_text(uraian).split() if len(t) > 2), "")
         grup = {}
@@ -1506,8 +1656,11 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
             matched = set(cands[0]["grp_tokens"]) & ut
 
     tipe_uang, jenis_uang, pool_uang = (None, None, [])
+    info_konsumsi = None
     if not paksa:
-        cands = _filter_jenis_konsumsi(cands, recs, norm_text(uraian), akun)
+        cands, info_konsumsi = _filter_jenis_konsumsi(cands, recs, norm_text(uraian), akun)
+        if info_konsumsi:
+            ctx_banyak = False         # jenis konsumsi (rapat biasa/koordinasi/diklat) sudah memilih kelompok
         tipe_uang, jenis_uang, pool_uang = _kategori_uang(uraian_kat or uraian, akun, vocab, wil, recs)
         if pool_uang and canon:       # eselon/golongan di uraian: pilih tarif yang bertingkat sama bila ada
             tepat_tier = [r for r in pool_uang if r["tier"] and (canon & r["tier"])]
@@ -1535,7 +1688,15 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
         base["alasan"] = _alasan(kode, hs=f"{float(hs):,.0f}" if hs is not None else "-",
                                  ref=base["ref"], padanan=base["padanan"], lampiran=base["lampiran"],
                                  wilayah=(f" (wilayah {base['wilayah_txt']})" if base["wilayah_txt"] else ""),
-                                 rute=rute or "-", akun=str(akun), rincian_akun=AKUN_RINCIAN_SBM.get(str(akun), (None, None, "-"))[2])
+                                 rute=rute or "-", akun=str(akun), rincian_akun=AKUN_RINCIAN_SBM.get(str(akun), (None, None, "-"))[2],
+                                 rasio=base.get("rasio", "-"), saran="", banding="", ref_min=base.get("ref_min", "-"),
+                                 tingkat=base.get("tingkat", "-"), besaran_tingkat=base.get("besaran_tingkat", "-"))
+        if info_konsumsi and kode not in ("PADANAN_TIDAK_ADA",):
+            lbl = JENIS_KONSUMSI_LABEL[info_konsumsi["jenis"]]
+            base["jenis_konsumsi"] = lbl
+            base["alasan"] += (f" Jenis konsumsi: {lbl} (disebut di uraian)." if info_konsumsi["disebut"] else
+                               f" Jenis konsumsi dianggap {lbl} karena uraian tidak menyebut rapat koordinasi "
+                               f"tingkat menteri/eselon I maupun diklat.")
         return base
 
     if tipe_uang and jenis_uang is None and not paksa:
@@ -1551,7 +1712,8 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     if cara == "konteks":
         padanan_txt = " / ".join(ctx_titles[:3])[:200]
     else:
-        padanan_txt = " / ".join(sorted({(r["judul"] or r["grp_judul"])[:80] for r in cands[:3]}))
+        # dua tingkat judul terakhir (nama lampiran di awal rantai judul SBM 2026 bisa menghabiskan seluruh 80 karakter)
+        padanan_txt = " / ".join(sorted({" > ".join((r["judul"] or r["grp_judul"]).split(" > ")[-2:])[:120] for r in cands[:3]}))
     base["padanan"] = padanan_txt
     base["no_sbm"] = ", ".join(sorted({r["no"] for r in cands}))
 
@@ -1563,6 +1725,8 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     def _kw(r):
         return set(norm_text(r.get("kunci", "")).split())
     mention_k = any(r["kunci_tok"] & ut for r in cands)
+    # kolom tarif yang SELURUH katanya disebut uraian diutamakan (mis. 'bus sedang' bukan 'bus besar' yang hanya cocok 'bus')
+    full_k = any(r["kunci_tok"] and r["kunci_tok"] <= ut for r in cands)
     if ctx_banyak:
         return done("MANUAL", "KONTEKS_BANYAK", padanan=padanan_txt)
     if str(akun) == "524111" and not rute and not uang_kat and any("prov" in vocab.get(c, set()) for c, _ in wil["ids"]):   # provinsi = luar kota, kecuali kategori uang sudah ditentukan
@@ -1587,12 +1751,15 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
             k_ok = bool(_kw(r) & _kunci_u)
         else:
             k_ok = (not r["kunci_tok"]) or bool(r["kunci_tok"] & ut) or (not mention_k)
+            if full_k and r["kunci_tok"]:
+                k_ok = r["kunci_tok"] <= ut
         allow_akun, deny_akun, _ket = AKUN_RINCIAN_SBM.get(str(akun), (None, None, ""))
         if (allow_akun or deny_akun) and not uang_kat:
             jalur_r = " > ".join([t for _, _, t in r["anc"]] + [r.get("kunci", "")]).upper()
             tolak = (allow_akun and not re.search(allow_akun, jalur_r)) or (deny_akun and re.search(deny_akun, jalur_r))
-            if str(akun) == "521213" and ROLE_RE.search(_un) and not PANITIA_RE.search(_un) and "TIM PELAKSANA" not in jalur_r:
-                tolak = True   # peran (ketua/anggota/...) pada akun honor output: tim pelaksana, bukan panitia/narasumber
+            if (str(akun) == "521213" and ROLE_RE.search(_un) and not PANITIA_RE.search(_un)
+                    and "TIM PELAKSANA" not in jalur_r and not _judul_disebut(r)):
+                tolak = True   # peran (ketua/anggota/...) tanpa menyebut kelompok lain -> tim pelaksana (KEP-331)
             if tolak:
                 kendala["AKUN_TIDAK_SESUAI"] += 1
                 continue
@@ -1656,6 +1823,12 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     base["no_sbm"] = ", ".join(sorted({r["no"] for r in pilih}))
     refs = sorted({r["besaran"] for r in pilih})
     hs_f = float(hs)
+    if len(refs) == 1 and len({r["judul"] for r in pilih}) == 1:
+        # satu tarif tersisa: padanan dari tarif yang dipakai (bukan dari kandidat sebelum disaring golongan/eselon/wilayah)
+        padanan_txt = " > ".join(pilih[0]["judul"].split(" > ")[-3:])[:200]
+    _kunci_pilih = {r.get("kunci") or "" for r in pilih}
+    if len(_kunci_pilih) == 1 and "" not in _kunci_pilih:
+        padanan_txt = f"{padanan_txt} > {next(iter(_kunci_pilih))}"
     if len(refs) == 1:
         ref = refs[0]
         base["ref"] = f"{ref:,.0f}"
@@ -1664,6 +1837,8 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
         if hs_f <= ref:
             return done("LOLOS", "HARGA_SESUAI", padanan=padanan_txt)
         if jenis == "batas_tertinggi":
+            if ref > 0 and hs_f >= RASIO_BUKAN_SATUAN * ref:
+                return done("MANUAL", "HARGA_BUKAN_SATUAN", padanan=padanan_txt, rasio=f"{hs_f / ref:,.1f}")
             return done("TIDAK", "HARGA_MELEBIHI_BATAS", padanan=padanan_txt)
         return done("LOLOS", "DAPAT_DILAMPAUI", padanan=padanan_txt)
 
@@ -1672,7 +1847,24 @@ def _nilai_item_core(uraian, hs, recs, vocab, induk="", rute="", akun="", wil_ov
     base["besaran_sbm"] = f"Rentang Rp{refs[0]:,.0f} s.d. Rp{refs[-1]:,.0f} ({len(refs)} nilai)"
     base["padanan"] = padanan_txt
     kurang_txt = _kurang_rentang(pilih, uraian, wil, canon)
-    # rentang tarif (lebih dari satu besaran) selalu MANUAL: uraian belum cukup spesifik untuk memilih satu tarif
+    # hanya untuk kecocokan langsung dengan nama tarif (bukan tebakan dari judul kelompok) dan uraian yang tidak kosong
+    _ur_ada = bool(norm_text(uraian_kat if uraian_kat is not None else uraian).strip()) and cara in ("kategori", "override", "konteks") and not uang_kat
+    _per_wilayah = any(r["regions"] for r in pilih)   # rentang antarprovinsi: provinsi tetap harus disebut
+    if jenis == "batas_tertinggi" and hs_f <= refs[0] and _ur_ada:
+        # di bawah tarif terendah: tidak melebihi batas mana pun yang mungkin berlaku
+        return done("LOLOS", "HARGA_SESUAI_RENTANG", padanan=padanan_txt, ref_min=f"{refs[0]:,.0f}")
+    if (_ur_ada and re.search(r"\b(narasumber|pembahas|pembicara)\b", _un) and not canon
+            and not re.search(r"\b(pejabat|eselon|menteri|kepala|direktur|deputi|asn|pns)\b", _un)):
+        # narasumber non-pejabat (praktisi, pakar, perwakilan komunitas, ...): besaran mengikuti penyetaraan KPA
+        tingkat = sorted({(r["besaran"], (r.get("kunci") or r["judul"].split(" > ")[-1])) for r in pilih})
+        cocok = next(((b, t) for b, t in tingkat if b >= hs_f), None)
+        if cocok is None and hs_f < RASIO_BUKAN_SATUAN * refs[-1]:
+            return done("TIDAK", "HARGA_MELEBIHI_BATAS", padanan=padanan_txt)
+        if cocok is None:
+            return done("MANUAL", "HARGA_BUKAN_SATUAN", padanan=padanan_txt, rasio=f"{hs_f / refs[-1]:,.1f}")
+        return done("MANUAL", "NARASUMBER_DISETARAKAN", padanan=padanan_txt,
+                    tingkat=cocok[1], besaran_tingkat=f"{cocok[0]:,.0f}", ref_min=f"{refs[0]:,.0f}")
+    # selain itu MANUAL: uraian belum cukup spesifik untuk memilih satu tarif
     res = done("MANUAL", "KANDIDAT_BANYAK", padanan=padanan_txt)
     if kurang_txt:
         res["alasan"] = res["alasan"] + " " + kurang_txt
@@ -2163,6 +2355,14 @@ def keterangan_item(r):
         bagian.append(f"Kandidat SBM: {ks}.")
     return " ".join(bagian)
 
+def _butuh_wilayah(r):
+    """Padanan item ini bertarif per wilayah (penginapan, uang harian, paket rapat, konsumsi, ...)."""
+    if r.get("kode") in ("PADANAN_TIDAK_ADA", "AKUN_TIDAK_SESUAI"):
+        return False
+    if r.get("kode") in ("PROVINSI_TIDAK_DISEBUT", "WILAYAH_TIDAK_TERDETEKSI") or r.get("wilayah"):
+        return True
+    return False
+
 def eval_ivc(doc_name, items, meta, itC):
     hdr = ["No", "Kode akun", "Uraian item", "Harga satuan RAB", "Kode alasan", "Wilayah (uraian)",
            "Jabatan (uraian)", "Padanan SBM", "No SBM", "Hasil", "Keterangan (reasoning)", "Besaran SBM (dibandingkan)"]
@@ -2233,9 +2433,10 @@ def eval_ivc(doc_name, items, meta, itC):
             r.update(status="MANUAL", kode="PROVINSI_TIDAK_DISEBUT", wilayah=[], wilayah_txt="-", padanan="-",
                      alasan=(f"Tujuan perjalanan berupa kota/kabupaten tanpa provinsi (provinsi di uraian hanya asal: {asal}). "
                              "Tulis nama provinsi tujuan agar tarif per provinsi dapat dicocokkan."))
-        if catatan_w and catatan_w[0].startswith("AMBIGU:"):
+        if catatan_w and catatan_w[0].startswith("AMBIGU:") and r["padanan"] != "-" and _butuh_wilayah(r):
+            # hanya bila tarif padanannya memang per provinsi (ATK, tiket, dll. tanpa padanan tidak terpengaruh)
             kandidat_wilayah = catatan_w[0].partition(":")[2].strip()
-            r.update(status="TIDAK", kode="PROVINSI_AMBIGU", wilayah=kandidat_wilayah.split(", "),
+            r.update(status="MANUAL", kode="PROVINSI_AMBIGU", wilayah=kandidat_wilayah.split(", "),
                      wilayah_txt=kandidat_wilayah, alasan=_alasan("PROVINSI_AMBIGU", wilayah=kandidat_wilayah))
         reasons.append(r)
         det.append([no, a, uraian, f"{float(hs):,.0f}" if hs is not None else "-", r["kode"],
