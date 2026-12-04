@@ -148,6 +148,21 @@ def _key_rule_passes(rule_type, value, key):
         return _value_is_present(value)
     return False
 
+def _hasil_nip_gagal(nip_groups):
+    """III.L.1 tidak lolos: bedakan NIP ada tetapi tidak valid (nip_ada true, nip_valid false) dari NIP tidak ada."""
+    tidak_valid = [f for f in nip_groups.values()
+                   if f.get("nipada") is True and f.get("nipvalid") is not True]
+    if tidak_valid:
+        nip = str(tidak_valid[0].get("nip") or "").strip()
+        n = len(re.sub(r"\D", "", nip))
+        sebab = ("kurang dari 18 digit" if n < 18 else "lebih dari 18 digit" if n > 18
+                 else "formatnya tidak valid")
+        return {"status": "TIDAK", "evidence": ["key:nip", "key:nip_ada", "key:nip_valid"],
+                "note": f"NIP ditemukan ('{nip}', {n} digit) tetapi nilainya tidak valid karena {sebab}",
+                "saran": "NIP harus berisi 18 digit"}
+    return {"status": "TIDAK", "evidence": [],
+            "note": "NIP tidak ditemukan pada RAB (nip_ada bernilai false atau key NIP tidak ada)"}
+
 def deterministic_key_check(kind, doc, item):
     if kind != "RAB":
         raise ValueError(f"Jenis dokumen tidak didukung: {kind}")
@@ -294,9 +309,8 @@ def deterministic_key_check(kind, doc, item):
                                                 if _norm_key(k) == "detected" and ".tanda_tangan." in p):
         result = {"status": "TIDAK", "evidence": [f"key:{k}" for k, _, _ in matches],
                   "note": "Nama penanggung jawab ditemukan, tetapi tanda tangan tidak terdeteksi"}
-    elif rule["type"] == "nip" and any(v is False for k, v, p in entries
-                                       if _norm_key(k) == "adalabel" and ".nip." in p):
-        result = {"status": "TIDAK", "evidence": [], "note": "Label NIP secara eksplisit tidak ditemukan"}
+    elif rule["type"] == "nip" and not passed:
+        result = _hasil_nip_gagal(nip_groups)
     elif matches or (rule["type"] in {"signature", "nip"} and target_entries):
         result = {"status": "MANUAL", "evidence": [f"key:{k}" for k, _, _ in target_entries],
                   "note": "Key ditemukan tetapi nilai/flag verifikasi belum memenuhi syarat"}
@@ -403,6 +417,11 @@ def evaluate_item(kind, doc_name, item, doc):
 
     row = validate_prediction(pred, candidates, doc_name, kind, item, method, [])
     row["alasan"], row["feedback"] = build_reasoning(kind, item, row["status"], legacy_result)
+    if row["status"] == "TIDAK" and legacy_result.get("saran"):
+        # template feedback_revisi dari rules tetap dipakai, ditambah saran perbaikan yang spesifik
+        row["feedback"] = (f"{row['feedback'].rstrip('. ')}. Saran perbaikan: {legacy_result['saran']}."
+                           if row["feedback"] else f"Saran perbaikan: {legacy_result['saran']}.")
+
     if row["status"] == "LOLOS":
         row["catatan"] = ""
     if row.get("status") != "LOLOS" and not row.get("catatan"):
