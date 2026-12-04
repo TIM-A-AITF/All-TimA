@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 r"""Ekstraktor TOR/KAK PDF → JSON detail + HTML + format LLM + checklist berbasis aturan (25 butir) + LLM2 + bahan SFT.
-Versi 2026-12-03.perbaikan-v23.8+integrasi.2. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah:
+Versi 2026-12-04.perbaikan-v23.8+integrasi.4. Skrip tunggal: bagian 1–23.2 = notebook tor_pdf_extractor_final.ipynb (v23.8), ditambah:
   1. tambalan pengurai biaya ribuan-koma (bagian 19, `_COST_NUM`/`_cost_value`) — dari notebook tor_rab_checklist_integrated_v23_6_using_endpoint;
   2. bagian 23.3 `FigureVLMEndpoint` (VLM lewat endpoint) — dari notebook yang sama;
   3. label eksplisit Manajemen Risiko (bagian 19, `_CK_EXPLICIT_RE`/`_ck_explicit_rx`): judul tabel / "Label : nilai" harus menyebut Manajemen
@@ -11,7 +11,11 @@ Versi 2026-12-03.perbaikan-v23.8+integrasi.2. Skrip tunggal: bagian 1–23.2 = n
   5. outline (bagian 20, `build_outline`): judul yang hanya tahun ("2026", "TAHUN 2027" di sampul) bukan judul bagian — sebelumnya menjadi
      level 1 sehingga sub-judul tanpa nomor ("Dasar Hukum", "REOR") naik ke level teratas dan memotong bagian induknya;
   6. checklist identitas (bagian 19, `_ck_is_alias`): label baku "Rincian Output" didahulukan atas alias "Keluaran (Output)".
-Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang keenam tambahan itu.
+  7. `nip_value`: "NIP. <18 digit> 15" (angka lain sebaris dan berjarak, mis. nomor halaman footer) → kelompok depan yang pas 18 digit;
+     NIP 19/20 digit utuh tetap apa adanya (pemeriksa I.T menolaknya).
+  8. `_join_glued_digits` (page_words): digit yang menempel tetapi sedikit turun/naik (> y_tolerance, mis. "0" sisipan font lain di
+     akhir NIP) digabung ke angka di kirinya, agar tidak terbaca sebagai angka terpisah lalu terpotong.
+Bila notebook sumber diperbarui, bangun ulang lalu pasang ulang kedelapan tambahan itu.
 
 Pasang paket (sekali):
     pip install pdfplumber pypdfium2 pillow numpy opencv-python-headless pytesseract pandas tabulate lxml matplotlib requests
@@ -125,7 +129,7 @@ from PIL import Image
 from pdfminer.pdftypes import resolve1
 
 SCHEMA_VERSION = "1.1"
-EXTRACTOR_VERSION = "2026-12-03.perbaikan-v23.8+integrasi.2"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
+EXTRACTOR_VERSION = "2026-12-04.perbaikan-v23.8+integrasi.4"        # dicetak di explain_page & disimpan di output agar jelas versi mana yang berjalan
 
 CFG = {
     "render_dpi": 200,               # render halaman untuk crop aset
@@ -460,7 +464,13 @@ def nip_value(text: str) -> Optional[str]:
     if mk: return mk.group(0).strip()                                           # "[MASKED NIP]" / "[MASKED DATA-NIP-03]" / "NIP. [MASKED …]" → token utuh
     v = m.group("v").strip()
     if not v or re.fullmatch(r"[.\-_\s…]*", v): return None                    # "NIP. ........" = kolom NIP kosong
-    return re.sub(r"\s+", "", v) if re.fullmatch(r"[\d\s]{10,30}", v) else v
+    if not re.fullmatch(r"[\d\s]{10,30}", v): return v
+    groups, acc = v.split(), ""
+    for g in groups:                                                            # integrasi: "NIP. <18 digit> 12" (angka lain sebaris, mis. nomor halaman)
+        acc += g                                                                # → kelompok depan yang pas 18 digit; NIP 19/20 digit utuh tetap apa adanya
+        if len(acc) == 18 and len(groups) > 1: return acc
+        if len(acc) > 18: break
+    return re.sub(r"\s+", "", v)
 
 
 def kv_match(text: str):
@@ -682,8 +692,34 @@ def page_words(page) -> List[dict]:
             out.append({"text": t, "x0": w["x0"], "x1": w["x1"], "top": w["top"], "bottom": w["bottom"],
                         "bold": bool(BOLD_RE.search(w.get("fontname") or "")), "size": float(w.get("size") or 0), "used": False,
                         **({"conf": w["conf"]} if "conf" in w else {})})
+    out = _join_glued_digits(out)
     out += annot_text_words(page, out)                                  # v23.6: teks anotasi FreeText
     return collapse_mask_tokens(out)
+
+
+def _join_glued_digits(words: List[dict]) -> List[dict]:
+    """Integrasi: angka yang DIPOTONG pdfplumber hanya karena digit berikutnya sedikit turun/naik (> y_tolerance 2 pt, mis. digit hasil
+    suntingan PDF dengan font tertanam lain: "199205042015121654" + "0" turun 3,3 pt) digabung kembali: kata kanan seluruhnya digit,
+    kata kiri berakhiran digit, menempel (celah -0,5..0,5 pt), ukuran huruf sama, dan pusat vertikal selisih < setengah tinggi huruf.
+    Superskrip (ukuran lebih kecil) dan angka yang berjarak (mis. nomor halaman sebaris) tidak tersentuh."""
+    digs = sorted((w["x0"], i) for i, w in enumerate(words) if w["text"].isdigit())     # kandidat kanan: kata seluruhnya digit
+    if not digs: return words
+    xs = [x for x, _ in digs]
+    drop: set = set()
+    for i in sorted(range(len(words)), key=lambda i: words[i]["x0"]):
+        if i in drop: continue
+        a = words[i]
+        while a["text"][-1:].isdigit():
+            h = a["bottom"] - a["top"]; ca = (a["top"] + a["bottom"]) / 2
+            lo, hi = bisect.bisect_left(xs, a["x1"] - 0.5), bisect.bisect_right(xs, a["x1"] + 0.5)
+            nxt = next((j for _, j in digs[lo:hi] if j not in drop and j != i
+                        and abs(words[j]["size"] - a["size"]) <= 0.1 * max(a["size"], 1)
+                        and 0 < abs((words[j]["top"] + words[j]["bottom"]) / 2 - ca) < 0.5 * h), None)
+            if nxt is None: break
+            b = words[nxt]
+            a = words[i] = {**a, "text": a["text"] + b["text"], "x1": b["x1"]}      # tinggi kata kiri dipertahankan (penentu baris)
+            drop.add(nxt)
+    return [w for i, w in enumerate(words) if i not in drop]
 
 
 MASK_OPEN_RE = re.compile(r"\[\s*MASKED\b", re.I)

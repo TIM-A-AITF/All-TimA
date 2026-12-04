@@ -33,6 +33,7 @@ HF_REPO = "dwiiittt/qwen3-4b-aitf-tim-a"           # model penilai; sysprompts_k
 # "format chat") → jawaban `{kode: {logis, alasan, saran}}` → **gabungan 25 butir** dengan checklist aturan.
 # Aturan gabungan (keputusan Fikar):
 # - Butir aturan (I.A–I.L, I.S.1, I.S.2, I.T): **Memenuhi** bila present, value terisi, dan label eksplisit ditemukan (`label_found`).
+#   I.T juga wajib NIP 18 digit (sama dengan III.L di RAB); NIP tersamar ("Masked") langsung lolos tanpa cek panjang.
 # - Butir model (I.M.2, I.M.3, I.N.1, I.O.2, I.O.3, I.P, I.Q, I.R): label tidak terdeteksi → Belum (tidak dikirim ke model); judul ada isi
 #   kosong → Belum; selain itu keputusan model (`logis`).
 # - Induk I.M.1 / I.O.1: judul induk wajib terdeteksi, model menilai induk `logis`, semua sub-butir Memenuhi, dan sub-butir berada DI DALAM
@@ -422,10 +423,24 @@ def _rule_ok_reason(f: dict, n: int = 160) -> str:
     v = " ".join((f.get("value") or "").split())
     v = v if len(v) <= n else v[:n].rsplit(" ", 1)[0] + " …"
     if f["label"] == "Tanda Tangan": return f"Tanda tangan penanggung jawab terdeteksi ({v})."
+    if f["label"] == "NIP":
+        jenis = "tersamar" if v == "Masked" else ("18 digit" if "Masked" not in v else "18 digit / tersamar")
+        return f'Label "NIP" ditemukan secara eksplisit dengan isi: "{v}" ({jenis}).'
     return f'Label "{f["label"]}" ditemukan secara eksplisit dengan isi: "{v}".'
 
 
 ALASAN_LOLOS = True        # False = perilaku lama: reasoning & saran butir Memenuhi ditulis "-"
+
+
+def _nip_invalid(value: str) -> List[str]:
+    """I.T: NIP angka yang panjangnya bukan 18 digit (sama dengan pemeriksa RAB, `nip_valid`). "Masked" (NIP tersamar) selalu lolos
+    karena isinya tidak bisa diperiksa. value = gabungan NIP dari `checklist_fields` ("; " bila beberapa penanda tangan)."""
+    out = []
+    for v in (x.strip() for x in (value or "").split(";")):
+        if not v or v == "Masked" or re.search(r"mask", v, re.I): continue
+        d = re.sub(r"\D", "", v)
+        if len(d) != 18: out.append(f"{v} ({len(d)} digit)")
+    return out
 
 
 def merge_results(fields: Dict[str, dict], answers: Dict[str, dict], recs: Dict[str, dict]) -> List[dict]:
@@ -451,6 +466,11 @@ def merge_results(fields: Dict[str, dict], answers: Dict[str, dict], recs: Dict[
                 put(code, False, "model", "Jawaban model tidak dapat dibaca untuk butir ini.", "Periksa butir ini secara manual.", STATUS_CHECK)
         elif code not in ("I.M.1", "I.O.1"):                                              # butir aturan: label eksplisit wajib
             ok = bool(f["present"] and (f.get("value") or "").strip() and f["label_found"])
+            bad_nip = _nip_invalid(f["value"]) if ok and code == "I.T" else []
+            if bad_nip:                                                                       # integrasi: NIP wajib 18 digit (tersamar lolos)
+                put(code, False, "aturan", f"Label NIP ditemukan, tetapi NIP tidak standar: {'; '.join(bad_nip)}. NIP harus 18 digit.",
+                    "Periksa dan perbaiki NIP penanggung jawab agar berjumlah 18 digit.")
+                continue
             put(code, ok, "aturan", *(_rule_reason(f) if not ok else (_rule_ok_reason(f), "")))
     for parent, subs in (("I.M.1", ["I.M.2", "I.M.3"]), ("I.O.1", ["I.O.2", "I.O.3"])):
         f = fields.get(parent)
@@ -657,6 +677,21 @@ def _rab_ok_reason(kode: str, meta: dict, engine_alasan: str) -> str:
     return engine_alasan
 
 
+def _rab_nip_fail(meta: dict) -> Optional[Tuple[str, str]]:
+    """III.L gagal padahal label NIP ADA (engine rekan hanya menulis "Key wajib tidak ditemukan atau nilainya kosong" dan saran
+    "Tambahkan informasi NIP"): NIP bukan 18 digit / nomornya kosong → alasan & saran yang sesuai, sama dengan I.T di TOR. None = biarkan."""
+    pj = meta.get("penanggung_jawab") or {}
+    if not pj.get("nip_ada"): return None
+    nip = " ".join(str(pj.get("nip") or "").split())
+    d = re.sub(r"\D", "", nip)
+    if pj.get("nip_valid") is False and d:
+        return (f"Label NIP ditemukan, tetapi NIP tidak standar: {nip} ({len(d)} digit). NIP harus 18 digit.",
+                "Periksa dan perbaiki NIP penanggung jawab agar berjumlah 18 digit.")
+    if not d:
+        return "Label NIP ditemukan, tetapi nomornya kosong atau tidak terbaca.", "Lengkapi NIP penanggung jawab (18 digit)."
+    return None
+
+
 def rab_rows(engine_rows: List[dict], compact: dict) -> List[dict]:
     """Baris engine rekan (LOLOS/TIDAK/MANUAL) → baris checklist berformat sama dengan TOR. Status asli & detail IV tetap disimpan."""
     meta = compact.get("metadata") or {}
@@ -666,8 +701,10 @@ def rab_rows(engine_rows: List[dict], compact: dict) -> List[dict]:
         st = STATUS_RAB.get(r["status"], STATUS_CHECK)
         alasan = (r.get("alasan") or "").strip()
         reasoning = _rab_ok_reason(kode, meta, alasan) if st == STATUS_OK and kode.startswith("III.") else alasan
+        saran = (r.get("feedback") or "").strip()
+        if kode == "III.L" and st == STATUS_NO and (fix := _rab_nip_fail(meta)): reasoning, saran = fix   # integrasi: NIP ada tapi tidak standar
         row = {"kode": kode, "butir": RAB_BUTIR.get(kode, r.get("pertanyaan", "")), "status": st, "memenuhi": st == STATUS_OK,
-               "penilai": "aturan RAB", "reasoning": reasoning or "-", "saran": (r.get("feedback") or "").strip() or "-",
+               "penilai": "aturan RAB", "reasoning": reasoning or "-", "saran": saran or "-",
                "status_engine": r["status"], "alasan_engine": alasan}
         if r.get("detail_rows"): row["detail"] = {"headers": r.get("detail_headers") or [], "rows": r["detail_rows"]}
         if r.get("summary_rows"): row["ringkasan_detail"] = {"headers": r.get("summary_headers") or [], "rows": r["summary_rows"]}
