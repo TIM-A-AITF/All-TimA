@@ -34,7 +34,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any, Optional
 
-PARSER_VERSION = "1.22-ekstraksi"
+PARSER_VERSION = "1.23-ekstraksi"
 
 # --------------------------------------------------------------------------------------
 # Utilitas angka & teks
@@ -1167,6 +1167,30 @@ def _attach_kop_masks(lines: list[Line], hdr_top: Optional[float]) -> list[Line]
     return out
 
 
+def _dedupe_page_chars(page, tolerance: float = 1):
+    """Sama dengan `page.dedupe_chars(tolerance=...)` pdfplumber (kunci upright/text/fontname/size, klaster doctop lalu x0, ambil karakter
+    pertama per klaster), tetapi O(n log n). pdfplumber mengurutkan hasilnya dengan `key=chars.index` — pencarian linear per karakter, jadi
+    kuadratik: RAB 10 halaman berisi 107 rb karakter (teks tebal dicetak dua kali) butuh ±80 dtk. Di sini urutan asli diambil dari peta posisi."""
+    import itertools
+    from operator import itemgetter
+    from pdfplumber.page import FilteredPage
+    from pdfplumber.utils import cluster_objects
+    chars = page.chars
+    key = itemgetter("upright", "text", "fontname", "size")
+    pos_key = itemgetter("doctop", "x0")
+    order = {id(c): i for i, c in enumerate(chars)}
+    keep = []
+    for _k, grp in itertools.groupby(sorted(chars, key=key), key=key):
+        for yc in cluster_objects(list(grp), itemgetter("doctop"), tolerance):
+            for xc in cluster_objects(yc, itemgetter("x0"), tolerance):
+                keep.append(sorted(xc, key=pos_key)[0])
+    keep.sort(key=lambda c: order[id(c)])
+    p = FilteredPage(page, lambda x: True)
+    p._objects = {kind: objs for kind, objs in page.objects.items()}
+    p._objects["char"] = keep
+    return p
+
+
 def load_pdf_lines(path: Path, y_tol: float = 3.0) -> list[Line]:
     import pdfplumber
 
@@ -1180,9 +1204,12 @@ def load_pdf_lines(path: Path, y_tol: float = 3.0) -> list[Line]:
     with pdfplumber.open(str(path)) as pdf:
         for pno, page in enumerate(pdf.pages, 1):
             try:
-                page = page.dedupe_chars(tolerance=1)      # huruf yang dicetak dua kali di titik yang sama ('MMAASSKKEEDD')
+                page = _dedupe_page_chars(page, tolerance=1)   # huruf yang dicetak dua kali di titik yang sama ('MMAASSKKEEDD')
             except Exception:
-                pass
+                try:
+                    page = page.dedupe_chars(tolerance=1)      # cadangan: implementasi pdfplumber (lambat untuk halaman padat)
+                except Exception:
+                    pass
             page = drop_tte_stamp(page)            # sebelum drop_occluded_text: stempel jangan 'menutupi' isi tabel
             page = drop_occluded_text(page)
             words = split_overlapped_numbers(page, page.extract_words(x_tolerance=2, y_tolerance=2, keep_blank_chars=False))
