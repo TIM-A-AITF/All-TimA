@@ -17,10 +17,10 @@ bernominal yang judulnya tersamar) -- angka tidak pernah diubah atau ditambah. S
 dokumen dibiarkan apa adanya (dinilai di tahap reviu, bukan oleh parser).
 
 Pemakaian:
-  python rab_parser.py RAB.pdf -o rab.json
-  python rab_parser.py RAB.pdf -o rab.json --csv items.csv
-  python rab_parser.py RAB.pdf --debug-lines        # lihat baris hasil rekonstruksi + posisi x
-  python rab_parser.py folder_rab/ -o hasil/        # batch
+  python ExtractorRAB3.py RAB.pdf -o rab.json
+  python ExtractorRAB3.py RAB.pdf -o rab.json --csv items.csv
+  python ExtractorRAB3.py RAB.pdf --debug-lines        # lihat baris hasil rekonstruksi + posisi x
+  python ExtractorRAB3.py folder_rab/ -o hasil/        # batch
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any, Optional
 
-PARSER_VERSION = "1.21-ekstraksi"
+PARSER_VERSION = "1.23-ekstraksi"
 
 # --------------------------------------------------------------------------------------
 # Utilitas angka & teks
@@ -168,6 +168,12 @@ def normalize_tokens(toks: list[str]) -> list[str]:
     # padding format, bukan tanda negatif. Buang pada angka yang diawali 'Rp' / '-Rp'.
     pre: list[str] = []
     for tk in toks:
+        # format e-RAB (TCPDF): semua nilai ditulis dalam kurung berspasi '( 18,000,000)' / '( 1)' -- hanya
+        # format tampilan, BUKAN tanda negatif (jumlah akun = penjumlahan nilai-nilai berkurung itu).
+        # Angka negatif akuntansi ditulis tanpa spasi '(4.267.500)' dan tidak disentuh di sini.
+        if pre and pre[-1] == "(" and re.fullmatch(r"\d[\d.,]*\)", tk):
+            pre[-1] = tk[:-1]
+            continue
         # harga satuan dalam kurung: '(Rp 19,750,000)' / '(Rp19,750,000)' -> '19,750,000'
         mp = re.fullmatch(r"\(Rp\.?(\d[\d.,]*)\)", tk, re.I)
         if mp:
@@ -219,11 +225,11 @@ def fmt_idr(v: Optional[int | float]) -> Optional[str]:
 
 
 UNIT = r"[A-Za-z][A-Za-z0-9²]*\.?"          # 'orang', 'kali', 'OK', 'M2', 'm²'
-RINC_RE = re.compile(rf"\d[\d.,]*\s+(?:x\s+)?{UNIT}(?:\s+x\s+\d[\d.,]*\s+{UNIT})*$")
+RINC_RE = re.compile(rf"\d[\d.,]*\s+(?:[xX×]\s+)?{UNIT}(?:\s+[xX×]\s+\d[\d.,]*\s+{UNIT})*$")
 # versi longgar: faktor boleh berurutan tanpa 'x' ('5 orang 12 Bulan'); hanya dipakai bila
 # hasil kalinya cocok dengan volume / harga x jumlah, supaya uraian ('A4 80 Gram') tidak tertelan.
-LOOSE_RINC_RE = re.compile(rf"\d[\d.,]*\s+(?:x\s+)?{UNIT}(?:\s+(?:x\s+)?\d[\d.,]*\s+{UNIT})*")
-FACTOR_RE = re.compile(rf"(\d[\d.,]*)\s+(?:x\s+)?({UNIT})")
+LOOSE_RINC_RE = re.compile(rf"\d[\d.,]*\s+(?:[xX×]\s+)?{UNIT}(?:\s+(?:[xX×]\s+)?\d[\d.,]*\s+{UNIT})*")
+FACTOR_RE = re.compile(rf"(\d[\d.,]*)\s+(?:[xX×]\s+)?({UNIT})")
 
 
 def find_rincian(tokens: list[str]) -> Optional[int]:
@@ -392,11 +398,11 @@ def _uraian_product(uraian: Optional[str]):
 # Rumus yang ikut tertulis di sel uraian ('Kertas HVS F4 2 Rim x 6 Keg =') padahal sudah ada di kolom
 # Rincian/Volume. Dibuang dari uraian HANYA bila hasil kali faktornya sama dengan produk rincian /
 # volume (jadi '... A4 80 Gram' atau rumus yang berbeda dari rincian tidak ikut terhapus).
-_EXPR = rf"(\d[\d.,]*\s+(?:x\s+)?{UNIT}(?:\s+x\s+\d[\d.,]*\s+{UNIT})*)"
+_EXPR = rf"(\d[\d.,]*\s+(?:[xX×]\s+)?{UNIT}(?:\s+[xX×]\s+\d[\d.,]*\s+{UNIT})*)"
 # bentuk 1: 'Kertas 2 Rim x 6 Keg =' (boleh diikuti salinan rincian '12 RIM' yang terbawa ke uraian)
 RUMUS_EQ_RE = re.compile(rf"\s*(?<![A-Za-z0-9.,]){_EXPR}\s*=\s*(?:\d[\d.,]*\s+{UNIT})?\s*$")
 # bentuk 2: tanpa '=', wajib memuat minimal satu perkalian 'x' ('Sewa 2 Unit x 3 Hari'); '... 80 Gram' aman
-RUMUS_X_RE = re.compile(rf"\s*(?<![A-Za-z0-9.,])(\d[\d.,]*\s+{UNIT}(?:\s+x\s+\d[\d.,]*\s+{UNIT})+)\s*$")
+RUMUS_X_RE = re.compile(rf"\s*(?<![A-Za-z0-9.,])(\d[\d.,]*\s+{UNIT}(?:\s+[xX×]\s+\d[\d.,]*\s+{UNIT})+)\s*$")
 
 
 def strip_rumus_uraian(uraian: str, refs: list):
@@ -418,6 +424,93 @@ def strip_rumus_uraian(uraian: str, refs: list):
         elif has_eq:
             return uraian, None, True          # ada '=' tapi hasil tidak sama: biarkan + beri peringatan
     return uraian, None, False
+
+
+_PAIR_UNIT_RE = re.compile(r"[A-Za-z][A-Za-z²]{0,9}\.?")
+
+_GLUED_PAIR_RE = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)?)([A-Za-z]{2,10})(?![\w])")
+_XTOK = ("x", "×")
+
+
+def rinc_dari(full, head):
+    return clean_text(full[len(head):]) if full.startswith(head) else full
+
+
+def split_uraian_factors(uraian: str, vol):
+    """Dokumen tanpa kolom Rincian: faktor perkalian ikut tercetak di sel uraian ('Konsumsi 70PAX X 8KEG',
+    'Honorarium 2 ORG X 3 JAM X 2 KGT'). Dipisahkan HANYA bila hasil kali faktor di ekor uraian TEPAT sama dengan
+    volume dokumen, dan ekor itu memuat >= 2 faktor atau tanda 'x' (agar 'Sewa 2 Hari' tidak terpotong).
+    -> (uraian_bersih, rincian_str) atau None."""
+    if not uraian or vol is None or float(vol) <= 1:
+        return None
+    toks = _GLUED_PAIR_RE.sub(lambda m: m.group(1) + " " + m.group(2), uraian).split()
+    i, pairs, has_x, best = len(toks), [], False, None
+    while i > 0 and toks[i - 1].lower() in _XTOK:
+        i -= 1
+        has_x = True
+    while len(pairs) < 5 and i >= 2 and parse_num(toks[i - 2]) is not None             and _PAIR_UNIT_RE.fullmatch(toks[i - 1]) and toks[i - 1].lower() not in _XTOK:
+        pairs.insert(0, (toks[i - 2], toks[i - 1]))
+        i -= 2
+        while i > 0 and toks[i - 1].lower() in _XTOK:
+            i -= 1
+            has_x = True
+        prod = 1.0
+        for a, _ in pairs:
+            prod *= parse_num(a)
+        if abs(prod - float(vol)) < 1e-9 and re.search(r"[A-Za-z]", " ".join(toks[:i]))                 and (len(pairs) >= 2 or has_x):
+            best = (" ".join(toks[:i]), " x ".join(f"{a} {u}" for a, u in pairs))
+    return best
+
+
+
+def _pairs(toks: list[str]) -> Optional[list[tuple]]:
+    """['1','ORG','5','BLN'] -> [(1,'ORG'),(5,'BLN')]; None bila bukan deret pasangan angka-satuan murni."""
+    if not toks or len(toks) % 2:
+        return None
+    out = []
+    for a, u in zip(toks[0::2], toks[1::2]):
+        v = parse_num(a)
+        if v is None or not _PAIR_UNIT_RE.fullmatch(u) or u.lower() == "x":
+            return None
+        out.append((v, u))
+    return out
+
+
+def split_volume_column(uraian_tok: list[str], rinc_tok: Optional[list[str]]):
+    """Template 'faktor rincian | volume total' tanpa tanda 'x':
+        'Tenaga Ahli ... 1 ORG 5 BLN' + rincian '5 OB'   -> uraian 'Tenaga Ahli ...', rincian '1 ORG x 5 BLN', vol 5 OB
+        'Laporan' + rincian '1 PKT 1 PKT'                -> rincian '1 PKT', vol 1 PKT
+    Hanya bila hasil kali faktor TEPAT sama dengan volume total (bukti aritmetika dokumen); angka tidak diubah.
+    -> (uraian_tok, rincian_str, satuan_volume) atau None."""
+    if not rinc_tok:
+        return None
+    pr = _pairs(rinc_tok)
+    if pr and len(pr) >= 2:                                  # seluruh rincian = faktor... + volume total
+        prod = 1
+        for v, _ in pr[:-1]:
+            prod *= v
+        if abs(prod - pr[-1][0]) < 1e-9:
+            return uraian_tok, " x ".join(f"{a} {u}" for a, u in zip(rinc_tok[0:-2:2], rinc_tok[1:-2:2])), pr[-1][1]
+    # faktor tertinggal di ujung uraian. Volume 1 dilewati: hasil kali 1 cocok dengan '... 1 Lantai' apa pun.
+    if pr and len(pr) == 1 and abs(pr[0][0] - 1) > 1e-9:
+        target, best = pr[0][0], None
+        for k in range(len(uraian_tok) - 2, 0, -2):          # mundur pasangan demi pasangan; sisakan uraian >= 1 kata
+            tp = _pairs(uraian_tok[k:])
+            if tp is None:
+                break
+            prod = 1
+            for v, _ in tp:
+                prod *= v
+            if abs(prod - target) < 1e-9 and re.search(r"[A-Za-z]", " ".join(uraian_tok[:k])):
+                best = k                                     # simpan yang terpanjang
+        if best is not None:
+            tail = uraian_tok[best:]
+            return uraian_tok[:best], " x ".join(f"{a} {u}" for a, u in zip(tail[0::2], tail[1::2])), pr[0][1]
+    return None
+
+
+# label kolom yang tercetak di baris judul akun/komponen ('522131 Belanja Jasa Konsultan VOLUME SBU')
+_TRAILING_HDR_RE = re.compile(r"(?:\s+(?:VOLUME|VOL\.?|SBU|SBM|SBK|HARGA\s+SATUAN|JUMLAH|TOTAL|SATUAN))+$")
 
 
 def rincian_info(rinc: Optional[str]):
@@ -1369,6 +1462,12 @@ def is_header_row(text: str) -> bool:
                 and re.search(r"PERHITUNGAN|KEGIATAN\s*/\s*OUTPUT|URAIAN|STANDAR\s+BIAYA|SATUAN\s+BIAYA", up))
 
 
+# Kolom Sumber Dana di ujung baris e-RAB ('... 941,300,000 PNP') dan baris rekapnya sesudah tabel
+# ('RUPIAH MURNI 0' / 'PNBP 1,008,780,000').
+_SUMBER_DANA = {"PNP", "PNBP", "RM", "BLU", "PLN", "HLN", "PDN", "HDN", "SBSN", "PHLN"}
+_REKAP_SUMBER_RE = re.compile(r"^(RUPIAH\s+MURNI|PNBP|PNP|BLU|PHLN|PLN|HLN|PDN|HDN|SBSN|RM)\s+(\d[\d.,]*)$", re.I)
+_AMT_THOU_RE = re.compile(r"^\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?$")
+
 NOISE_RES = [
     re.compile(r"^Kode\b.*\bUraian\b", re.I),
     re.compile(r"^RINCIAN\s+ANGGARAN\s+(BIAYA|BELANJA)", re.I),
@@ -1385,10 +1484,14 @@ NOISE_RES = [
     re.compile(r"^(Halaman|Page|Hal\.)\s*\d+", re.I),
     re.compile(r"^\d{1,4}\s+(Halaman|Page|Hal\.?)\s*\d+(\s*(/|of|dari)\s*\d+)?$", re.I),   # footer '994 Page 2'
     re.compile(r"^(Halaman|Page)\s*\d+\s*(/|of|dari)\s*\d+$", re.I),
+    re.compile(r"^\d{1,3}\s*/\s*\d{1,3}$"),                                              # nomor halaman '1 / 2'
     re.compile(r"^Catatan\s*:?\s*$", re.I),                                              # blok catatan TTE
     re.compile(r"^-?\s*UU\s+ITE\b", re.I),
     re.compile(r"^[\"\u201c]?\s*I\s?nformasi\s+Elektronik\b", re.I),
     re.compile(r"^-?\s*Dokumen\s+ini\s+telah\s+ditandatangani", re.I),
+    # lanjutan catatan TTE di kaki halaman ('yang diterbitkan oleh Balai Besar Sertifikasi Elektronik (BSrE), ...')
+    re.compile(r"^yang\s+diterbitkan\s+oleh\s+Balai\b|\bBalai\s+(?:Besar\s+)?Sertifikasi\s+Elektronik\b", re.I),
+    re.compile(r"^Power(?:e)?d\s+by\s+TCPDF\b", re.I),
     re.compile(r"^Output/Komponen/Subkomponen", re.I),
     re.compile(r"^(Suboutput|Uraian\s+Suboutput)\b.*\b(Detil|Detail)\b", re.I),
     re.compile(r"^(Rincian|Jenis)\s+Komponen\b", re.I),
@@ -1547,6 +1650,7 @@ class Node:
     keterangan: Optional[str] = None                        # isi kolom KETERANGAN pada baris judul
     satuan_suboutput: Optional[str] = None                  # '3 KEGIATAN' -> 'KEGIATAN'
     lokasi: Optional[str] = None                            # 'Lokasi : Jawa Barat' di bawah judul node ini
+    sumber_dana: Optional[str] = None                       # kolom Sumber Dana e-RAB ('PNP', 'RM', 'BLU')
 
     def to_dict(self) -> dict:
         d = {
@@ -1569,6 +1673,8 @@ class Node:
             d["keterangan"] = self.keterangan
         if self.lokasi:
             d["lokasi"] = self.lokasi
+        if self.sumber_dana:
+            d["sumber_dana"] = self.sumber_dana
         if self.tipe == "akun" and self.kode:
             d["jenis_belanja"] = JENIS_BELANJA.get(self.kode[:2])
         d["items"] = self.items
@@ -1795,6 +1901,34 @@ def _lift_pass(children: list["Node"]) -> bool:
                     lifted_any = True
         i += 1
     return lifted_any
+
+
+_TITLE_PAREN_AMT_RE = re.compile(r"\s*\(\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?)\s*\)\s*$")
+_TITLE_DASH_TAIL_RE = re.compile(r"(?:\s+[-–—])+\s*$")
+_TITLE_NUM_TAIL_RE = re.compile(r"\s+\d{1,3}(?:[.,]\d{3})+\s*$")
+
+
+def _clean_node_titles(nodes: list["Node"]) -> None:
+    """Sisa kolom angka yang ikut terbaca ke judul node: nominal bertanda kurung '( 63,750,000)' (diambil sebagai
+    jumlah_tercantum bila kosong), deretan strip penanda kolom kosong '- - - - -', dan angka bersusunan ribuan di
+    ujung judul ('... INTERNAL 3.342', 'Belanja Perjalanan Dinas LN 16.000'). Hanya judul node yang disentuh."""
+    for n in nodes:
+        u = n.uraian or ""
+        m = _TITLE_PAREN_AMT_RE.search(u)
+        if m and len(u) > m.end() - m.start() and not re.search(r"\d[\d.,]*\d|\(", u[:m.start()]):
+            v = parse_num(m.group(1))
+            if v is not None and n.jumlah_tercantum is None:
+                n.jumlah_tercantum = v
+            u = u[:m.start()]
+        u = _TITLE_DASH_TAIL_RE.sub("", u)
+        if n.tipe in ("kro", "ro", "komponen", "subkomponen", "akun"):
+            u2 = _TITLE_NUM_TAIL_RE.sub("", u)
+            if re.search(r"[A-Za-z]", u2):
+                u = u2
+        u = clean_text(u)
+        if u and re.search(r"[A-Za-z]", u):
+            n.uraian = u
+        _clean_node_titles(n.children)
 
 
 def _computed_items_to_titles(nodes: list["Node"]) -> None:
@@ -2505,8 +2639,24 @@ class RabParser:
             return
         toks = normalize_tokens(text.split())
         toks = _strip_code_prefix(toks)
+        # kolom Sumber Dana e-RAB di ujung baris ('51 Perencanaan ... 1 Laporan 67,480,000 PNP')
+        self._sumber = None
+        if len(toks) >= 3 and toks[-1].upper() in _SUMBER_DANA and _AMT_THOU_RE.fullmatch(toks[-2]):
+            self._sumber = toks[-1].upper()
+            self._has_sumber = True
+            toks = toks[:-1]
         text = " ".join(toks)
         self._prev_text, self._cur_text = self._cur_text, text
+        # rekap per sumber dana di bawah tabel e-RAB ('RUPIAH MURNI 0' / 'PNBP 1,008,780,000') -> metadata,
+        # bukan node. Hanya pada dokumen yang memang memakai kolom Sumber Dana.
+        mrk = _REKAP_SUMBER_RE.fullmatch(text)
+        if mrk and getattr(self, "_has_sumber", False) and self.state == "table" and not self._sumber:
+            v = parse_num(mrk.group(2))
+            if v is not None:
+                self.flush_pending(line, as_continuation=False)
+                self.meta.setdefault("rekap_sumber_dana", {})[clean_text(mrk.group(1)).upper()] = v
+                self.last_was_node = False
+                return
 
         mt = re.fullmatch(r"TA\.?\s*(\d{4})", text, re.I)
         if mt:
@@ -2661,6 +2811,8 @@ class RabParser:
                 self.warn(f"Kode akun 5 digit '{first}' (kemungkinan salah ketik di dokumen); diperlakukan sebagai akun", line)
             elif KOMP_RE.match(first) and ik:
                 ntype = "komponen"
+            elif re.fullmatch(r"\d{2}", first) and self._sumber and self.state == "table":
+                ntype = "komponen"          # e-RAB: '51 Perencanaan ... 1 Laporan 67,480,000 PNP'
             elif SUB_RE.match(first) and ik_sub and self._sub_ok(first, line):
                 ntype = "subkomponen"
 
@@ -2939,12 +3091,25 @@ class RabParser:
                 and rawtok and "." not in rawtok and "," not in rawtok:
             head = head + [rawtok]          # 'Pemeliharaan Kendaraan Roda 4' : '4' bukan nominal
             declared = None
+        sat_so = None
+        if ntype in ("ro", "komponen") and getattr(self, "_sumber", None) and vol_so is None and len(head) >= 3 \
+                and is_num(head[-2]) and re.fullmatch(r"[A-Za-z][A-Za-z/.]*", head[-1]) \
+                and re.search(r"[A-Za-z]", " ".join(head[:-2])):
+            vol_so, sat_so, head = parse_num(head[-2]), head[-1], head[:-2]   # e-RAB: '... 1 Laporan 67,480,000'
         uraian = clean_text(" ".join(head))
+        if ntype in ("akun", "komponen", "subkomponen"):
+            u2 = _TRAILING_HDR_RE.sub("", uraian).strip()
+            if u2 and u2 != uraian:
+                uraian = u2
         self._center_title = None
         node = Node(ntype, kode if ntype != "subkomponen" else None, uraian,
                     label=kode if ntype == "subkomponen" else None,
                     jumlah_tercantum=declared, volume_suboutput=vol_so, harga_satuan=harga_node,
                     jenis_komponen=jenis, halaman=line.page, x0=line.x0)
+        if sat_so:
+            node.satuan_suboutput = sat_so
+        if getattr(self, "_sumber", None):
+            node.sumber_dana = self._sumber
         if ntype == "subkomponen":
             self._last_sub = kode
         elif ntype in ("komponen", "ro", "kro"):
@@ -2992,8 +3157,12 @@ class RabParser:
             uraian_tok, rinc_tok = head, None
         else:
             uraian_tok, rinc_tok = head[:ri], head[ri:]
+        vol_col_sat = None
+        sv = split_volume_column(uraian_tok, rinc_tok)
+        if sv is not None:
+            uraian_tok, rinc_split, vol_col_sat = sv
         uraian = clean_text(" ".join(uraian_tok))
-        rinc = " ".join(rinc_tok) if rinc_tok else None
+        rinc = rinc_split if sv is not None else (" ".join(rinc_tok) if rinc_tok else None)
 
         # buang rumus yang diulang di uraian ('... 2 Rim x 6 Keg =') bila sudah diwakili rincian/volume
         if uraian and nums:
@@ -3167,6 +3336,8 @@ class RabParser:
             self.push(Node("kelompok", None, utxt, label=lab, halaman=line.page))
             self.last_was_node = False
         item = self._make_item(utxt, lab, rinc, nums, line)
+        if vol_col_sat and item.get("volume") is not None:
+            item["satuan"] = vol_col_sat          # satuan kolom volume total ('OB'), bukan satuan faktor terakhir
         if _rumus_item:
             item["rumus_uraian"] = re.sub(r"\s*=\s*$", "", _rumus_item)   # rumus yang dibuang dari uraian (arsip)
         if fix_note:
@@ -3232,6 +3403,13 @@ class RabParser:
                 notes.append("hanya satu angka terbaca")
         if vol is None and produk is not None:
             vol, vol_src = produk, "rincian"
+        if not rinc and vol is not None:
+            _sf = split_uraian_factors(uraian, vol)
+            if _sf:
+                notes.append(f"faktor di ujung uraian ('{rinc_dari(uraian, _sf[0])}') dipindah ke rincian karena hasil kali = volume")
+                uraian, rinc = _sf
+                _f, _p, _s = rincian_info(rinc)
+                faktor = _f or faktor
         item = {
             "label": label,
             "uraian": uraian,
@@ -3245,6 +3423,8 @@ class RabParser:
             "jumlah_sumber": jumlah_src,
             "halaman": line.page,
         }
+        if getattr(self, "_sumber", None):
+            item["sumber_dana"] = self._sumber
         if notes:
             item["catatan_parser"] = notes
             self.warn(f"{uraian or '(tanpa uraian)'}: " + "; ".join(notes), line)
@@ -3258,6 +3438,7 @@ class RabParser:
         self.flush_pending(None, as_continuation=False)
         if getattr(self, "_lokasi_pre", None) and self.roots and not self.roots[0].lokasi:
             self.roots[0].lokasi = self._lokasi_pre         # 'Lokasi : Pusat' di kop -> node akar tabel
+        _clean_node_titles(self.roots)
         _computed_items_to_titles(self.roots)
         _nest_groups(self.roots)
         global _LIFT_ROOTS
@@ -4431,9 +4612,11 @@ def _compact_meta(r: dict, source: Optional[str] = None) -> dict:
         "sasaran_kegiatan": m.get("sasaran_kegiatan"),
         "indikator_kinerja_kegiatan": m.get("indikator_kinerja_kegiatan"),
         "kro": m.get("kro"),
+        "ikro": m.get("ikro"),
         "kode_header": m.get("kode_header"),
         "komponen": m.get("komponen"),
         "ro": m.get("ro"),                       # header saja; tanpa fallback ke tabel
+        "iro": m.get("iro"),
         "kro_tabel": m.get("kro_tabel"),
         "ro_tabel": m.get("ro_tabel"),
         "volume": m.get("volume"),
@@ -4455,6 +4638,8 @@ def _compact_meta(r: dict, source: Optional[str] = None) -> dict:
         "jumlah_total_tercantum": (r.get("total") or {}).get("jumlah_total_tercantum"),
         "field_tersamar": sorted(masked),
     }
+    if m.get("rekap_sumber_dana"):
+        out["rekap_sumber_dana"] = m["rekap_sumber_dana"]
     return out
 
 
